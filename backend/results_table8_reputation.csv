@@ -1,0 +1,6 @@
+label,p_obs,reputation_enabled,victim_fuel_remaining_pct,mean_encounters_until_flagged,theoretical_encounters_until_flagged,victim_depleted_pct,flagged_run_pct
+None (no reputation mechanism),0.0,False,0.0,,,100.0,0.0
+0.2,0.2,True,54.27,24.83,25.0,0.35,100.0
+0.4,0.4,True,72.8,12.46,12.5,0.0,100.0
+0.6,0.6,True,79.06,8.3,8.33,0.0,100.0
+0.8,0.8,True,82.2,6.2,6.25,0.0,100.0

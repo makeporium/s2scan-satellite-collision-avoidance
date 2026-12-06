@@ -1,0 +1,6 @@
+configuration,thresholds_used,p_obs,misallocation_pct,ci95_low_pct,ci95_high_pct
+Even thirds (used in Ch.6.1),0.33 / 0.67,0.5,19.53,19.352,19.7
+Skewed toward HIGH,0.25 / 0.50,0.5,18.81,18.64,18.982
+Skewed toward LOW,0.50 / 0.75,0.5,17.08,16.916,17.246
+Flatter cost weights,"0.33 / 0.67 (W = 0.8, 0.5, 0.2)",0.5,19.55,19.376,19.724
+Steeper cost weights,"0.33 / 0.67 (W = 0.95, 0.5, 0.05)",0.5,19.47,19.293,19.64

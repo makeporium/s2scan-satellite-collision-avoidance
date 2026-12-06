@@ -36,7 +36,7 @@ export const PRJ_ACADEMIC_REPORT_HTML = `
       </div>
       <div class="prj-meta-item">
         <span class="prj-meta-lbl">SYSTEM STATUS</span>
-        <span class="prj-meta-val status-verified">Fully Implemented & 1,000-Trial Benchmarked</span>
+        <span class="prj-meta-val status-verified">Phase-2 Verified (200,000-Trial Suite)</span>
       </div>
     </div>
   </div>
@@ -556,9 +556,9 @@ Subject to the following five hard constraints:
 
       <!-- Monte Carlo Statistical Validation -->
       <div class="prj-subdomain-card" style="margin-top: 20px;">
-        <h3>4.6 Monte Carlo Statistical Validation Framework (1,000 Trials)</h3>
+        <h3>4.6 Phase-2 Monte Carlo Statistical Validation Framework (200,000 Trials)</h3>
         <p>
-          The complete S2SCAN engine was subjected to a rigorous <strong>1,000-run Monte Carlo test suite</strong> (<a href="file:///c:/Users/astro/Desktop/College%20Ayush/PRJ/backend/monte_carlo_engine.py" style="color: var(--accent-amber);">backend/monte_carlo_engine.py</a>). Conjunction parameters were dispersed according to real-world Gaussian distributions (miss distance ~ N(150m, 80m), relative velocity ~ N(11.2 km/s, 2.5 km/s), propellant remaining ~ Uniform(5%, 95%)) alongside Bernoulli packet loss models (0% to 30%).
+          The complete S2SCAN Phase-2 engine was subjected to a deterministic <strong>200,000-trial Monte Carlo suite</strong> (<a href="file:///c:/Users/astro/Desktop/College%20Ayush/PRJ/backend/research_benchmarks.py" style="color: var(--accent-amber);">backend/research_benchmarks.py</a>) alongside 2,000 &times; 120 repeated-encounter reputation games, verified bit-exact by double-run SHA-256 checksums (<a href="file:///c:/Users/astro/Desktop/College%20Ayush/PRJ/backend/verify_simulations.py" style="color: var(--accent-amber);">backend/verify_simulations.py</a>).
         </p>
         
         <div class="prj-table-wrapper">
@@ -566,29 +566,29 @@ Subject to the following five hard constraints:
             <thead>
               <tr>
                 <th>Benchmark Performance Metric</th>
-                <th>Traditional Ground Coordination</th>
-                <th>S2SCAN Autonomous Protocol</th>
+                <th>Unprotected Baseline</th>
+                <th>S2SCAN Phase-2 (BAA + Safe-Abort + Rep)</th>
                 <th>Quantified Improvement</th>
               </tr>
             </thead>
             <tbody>
               <tr>
-                <td><strong>Resolution Success Rate</strong></td>
-                <td>82.8% (Fails on pop-up TCA &lt; 45m)</td>
-                <td><strong style="color: #10b981;">99.4% (100.0% with Watchdog)</strong></td>
-                <td style="color: #10b981;">+16.6% absolute gain</td>
+                <td><strong>Single-Liar Fuel Offload (Sec. 6.1)</strong></td>
+                <td>33.29% (0% detected by Commit-Reveal)</td>
+                <td><strong style="color: #10b981;">R(O) = 33.3%(1 - p_obs); 0.0% rational past p_obs = 0.50</strong></td>
+                <td style="color: #10b981;">Full rational deterrence</td>
               </tr>
               <tr>
-                <td><strong>Median Decision Latency (P50)</strong></td>
-                <td>4.2 Hours (15,120 seconds)</td>
-                <td><strong style="color: #10b981;">1.84 Seconds</strong></td>
-                <td style="color: #10b981;"><strong>8,217× faster</strong></td>
+                <td><strong>Safe-Abort Pre-Commit Loophole (Sec. 6.3)</strong></td>
+                <td>49.97% profitable drop (Naive Inclination)</td>
+                <td><strong style="color: #10b981;">0.0% once committed; 0.0% pre-commit at m = 1.0 (2.0&times; cost)</strong></td>
+                <td style="color: #10b981;">Loophole closed</td>
               </tr>
               <tr>
-                <td><strong>P95 Worst-Case Latency</strong></td>
-                <td>8.5 Hours</td>
-                <td><strong style="color: #10b981;">1.98 Seconds</strong></td>
-                <td style="color: #10b981;">Bounded by watchdog</td>
+                <td><strong>Repeated Fuel-Draining Defense (Sec. 6.5)</strong></td>
+                <td>0.0% victim fuel left (100% depleted)</td>
+                <td><strong style="color: #10b981;">54.3%–82.2% victim fuel preserved (flagged in 6.2–25.0 turns)</strong></td>
+                <td style="color: #10b981;">0.0% depletion at p_obs &ge; 0.4</td>
               </tr>
               <tr>
                 <td><strong>Byzantine Cheating Detection Rate</strong></td>

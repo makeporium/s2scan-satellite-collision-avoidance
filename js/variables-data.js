@@ -74,7 +74,7 @@ export const S2SCAN_VARIABLES = [
   },
   {
     id: 12, cat: 'cat_b', name: 'Propellant Category (Disclosed)', unit: 'enum',
-    why: 'Categorical state shared publicly in S2SCAN: LOW, MED, HIGH, or CRITICAL',
+    why: 'Categorical state shared after Stage 3 sealed commit in S2SCAN: LOW, MEDIUM, or HIGH',
     satA_val: 'HIGH (Disclosed)', satB_val: 'LOW (Disclosed)', weightInfluence: 'Critical'
   },
   {

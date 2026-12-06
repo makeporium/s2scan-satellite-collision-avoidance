@@ -25,6 +25,7 @@ export class OrbitVisualizer {
     this.maneuverMagnitude = 1.0; // delta-v scaling multiplier
     this.maneuverDirection = 'radial'; // 'radial', 'intrack', 'crosstrack'
     this.isManualTime = false;
+    this.sgp4Trajectory = null;
 
     this.resizeCanvas();
     window.addEventListener('resize', () => this.resizeCanvas());
@@ -36,6 +37,10 @@ export class OrbitVisualizer {
     this.simTime = 0.1;
     this.maneuverExecuted = false;
     this.whoManeuvers = 'satA';
+  }
+
+  setSgp4Trajectory(traj) {
+    this.sgp4Trajectory = traj;
   }
 
   setManeuverExecuted(status) {
@@ -115,9 +120,19 @@ export class OrbitVisualizer {
     if (!ctx) return;
     const w = this.width;
     const h = this.height;
+    const isNight = document.body.classList.contains('night-theme');
 
-    // Clear dark space background
-    ctx.fillStyle = '#060913';
+    // Clean Daylight Aerospace Plot Canvas (or Night Mission Backdrop)
+    const bgGrad = ctx.createRadialGradient(w * 0.45, h * 0.5, 40, w * 0.5, h * 0.5, Math.max(w, h) * 0.8);
+    if (isNight) {
+      bgGrad.addColorStop(0, '#0d1b36');
+      bgGrad.addColorStop(1, '#060c1a');
+    } else {
+      bgGrad.addColorStop(0, '#fbfdff');
+      bgGrad.addColorStop(0.65, '#f2f7fd');
+      bgGrad.addColorStop(1, '#e7f0fa');
+    }
+    ctx.fillStyle = bgGrad;
     ctx.fillRect(0, 0, w, h);
 
     // Apply zoom and pan transform centered around screen center
@@ -126,10 +141,10 @@ export class OrbitVisualizer {
     ctx.scale(this.zoom, this.zoom);
     ctx.translate(-w / 2, -h / 2);
 
-    // Draw deep space star grid
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.04)';
+    // Subtle engineering coordinate grid
+    ctx.strokeStyle = isNight ? 'rgba(148, 163, 184, 0.06)' : 'rgba(59, 130, 246, 0.07)';
     ctx.lineWidth = 1;
-    const gridSize = 40;
+    const gridSize = 42;
     for (let x = -w * 0.5; x < w * 1.5; x += gridSize) {
       ctx.beginPath();
       ctx.moveTo(x, -h * 0.5);
@@ -143,66 +158,95 @@ export class OrbitVisualizer {
       ctx.stroke();
     }
 
-    const cx = w * 0.48;
-    const cy = h * 0.52;
+    const cx = w * 0.45;
+    const cy = h * 0.53;
     const earthRadius = Math.min(w, h) * 0.28;
 
-    // Draw Earth Glow Atmosphere
-    const earthGrad = ctx.createRadialGradient(cx - 30, cy - 30, earthRadius * 0.2, cx, cy, earthRadius * 1.25);
-    earthGrad.addColorStop(0, '#1a3a6b');
-    earthGrad.addColorStop(0.7, '#0b1d3a');
-    earthGrad.addColorStop(0.95, '#052347');
-    earthGrad.addColorStop(1, 'rgba(0, 166, 255, 0)');
+    // Soft Earth Atmospheric Halo
+    const earthGrad = ctx.createRadialGradient(cx - 28, cy - 28, earthRadius * 0.2, cx, cy, earthRadius * 1.28);
+    if (isNight) {
+      earthGrad.addColorStop(0, '#1e40af');
+      earthGrad.addColorStop(0.72, '#0e2246');
+      earthGrad.addColorStop(1, 'rgba(37, 99, 235, 0)');
+    } else {
+      earthGrad.addColorStop(0, 'rgba(96, 165, 250, 0.35)');
+      earthGrad.addColorStop(0.75, 'rgba(147, 197, 253, 0.24)');
+      earthGrad.addColorStop(1, 'rgba(219, 234, 254, 0)');
+    }
 
     ctx.fillStyle = earthGrad;
     ctx.beginPath();
-    ctx.arc(cx, cy, earthRadius * 1.2, 0, Math.PI * 2);
+    ctx.arc(cx, cy, earthRadius * 1.25, 0, Math.PI * 2);
     ctx.fill();
 
-    // Draw Earth Body
-    ctx.fillStyle = '#0f2444';
+    // Translucent Blue Marble Earth Body
+    const sphereGrad = ctx.createRadialGradient(cx - earthRadius * 0.32, cy - earthRadius * 0.28, earthRadius * 0.12, cx, cy, earthRadius);
+    if (isNight) {
+      sphereGrad.addColorStop(0, '#2563eb');
+      sphereGrad.addColorStop(0.7, '#102a56');
+      sphereGrad.addColorStop(1, '#091734');
+    } else {
+      sphereGrad.addColorStop(0, '#dbeafe');
+      sphereGrad.addColorStop(0.45, '#93c5fd');
+      sphereGrad.addColorStop(1, '#60a5fa');
+    }
+    ctx.fillStyle = sphereGrad;
     ctx.beginPath();
     ctx.arc(cx, cy, earthRadius, 0, Math.PI * 2);
     ctx.fill();
 
-    // Earth Continents / Latitude Lines
-    ctx.strokeStyle = 'rgba(74, 144, 226, 0.25)';
-    ctx.lineWidth = 1.5;
-    for (let r = earthRadius * 0.3; r < earthRadius; r += earthRadius * 0.3) {
+    // Stylized Continental Shading Overlay
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(cx, cy, earthRadius, 0, Math.PI * 2);
+    ctx.clip();
+    ctx.fillStyle = isNight ? 'rgba(96, 165, 250, 0.14)' : 'rgba(255, 255, 255, 0.35)';
+    ctx.beginPath();
+    ctx.ellipse(cx - earthRadius * 0.22, cy - earthRadius * 0.15, earthRadius * 0.42, earthRadius * 0.3, -0.4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.ellipse(cx + earthRadius * 0.3, cy + earthRadius * 0.18, earthRadius * 0.34, earthRadius * 0.22, 0.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    // Earth Meridians / Parallels
+    ctx.strokeStyle = isNight ? 'rgba(147, 197, 253, 0.2)' : 'rgba(37, 99, 235, 0.2)';
+    ctx.lineWidth = 1.1;
+    for (let r = earthRadius * 0.33; r < earthRadius; r += earthRadius * 0.33) {
       ctx.beginPath();
-      ctx.ellipse(cx, cy, r, r * 0.45, 0, 0, Math.PI * 2);
+      ctx.ellipse(cx, cy, r, r * 0.44, 0, 0, Math.PI * 2);
       ctx.stroke();
     }
 
-    // Earth Terminator Rim
-    ctx.strokeStyle = 'rgba(0, 229, 255, 0.6)';
-    ctx.lineWidth = 2;
+    // Crisp Atmospheric Limb
+    ctx.strokeStyle = isNight ? 'rgba(56, 189, 248, 0.55)' : 'rgba(59, 130, 246, 0.48)';
+    ctx.lineWidth = 1.8;
     ctx.beginPath();
-    ctx.arc(cx, cy, earthRadius, -Math.PI * 0.4, Math.PI * 0.6);
+    ctx.arc(cx, cy, earthRadius, 0, Math.PI * 2);
     ctx.stroke();
 
     // Orbital Radii
     const orbitRadiusA = earthRadius + 55;
     const orbitRadiusB = earthRadius + 75;
 
-    // Orbit Path A (Cyan)
+    // Orbit Path A (Cerulean Blue)
     ctx.save();
     ctx.translate(cx, cy);
     ctx.rotate(-0.35);
-    ctx.strokeStyle = 'rgba(0, 229, 255, 0.45)';
-    ctx.lineWidth = 1.8;
+    ctx.strokeStyle = isNight ? 'rgba(56, 189, 248, 0.5)' : 'rgba(37, 99, 235, 0.45)';
+    ctx.lineWidth = 1.6;
     ctx.setLineDash([5, 5]);
     ctx.beginPath();
     ctx.ellipse(0, 0, orbitRadiusA * 1.3, orbitRadiusA * 0.72, 0, 0, Math.PI * 2);
     ctx.stroke();
     ctx.restore();
 
-    // Orbit Path B (Amber / Red)
+    // Orbit Path B (Warm Amber / Orange)
     ctx.save();
     ctx.translate(cx, cy);
     ctx.rotate(0.42);
-    ctx.strokeStyle = 'rgba(255, 110, 64, 0.45)';
-    ctx.lineWidth = 1.8;
+    ctx.strokeStyle = isNight ? 'rgba(251, 146, 60, 0.55)' : 'rgba(234, 88, 12, 0.45)';
+    ctx.lineWidth = 1.6;
     ctx.setLineDash([5, 5]);
     ctx.beginPath();
     ctx.ellipse(0, 0, orbitRadiusB * 1.25, orbitRadiusB * 0.78, 0, 0, Math.PI * 2);
@@ -244,17 +288,16 @@ export class OrbitVisualizer {
         satAx += dx;
         satAy += dy;
 
-        // Draw Sat A Thruster Burn Plume
-        ctx.strokeStyle = 'rgba(0, 255, 136, 0.85)';
+        ctx.strokeStyle = '#059669';
         ctx.lineWidth = 2.5;
         ctx.beginPath();
         ctx.moveTo(satAx - dx, satAy - dy);
         ctx.lineTo(satAx, satAy);
         ctx.stroke();
 
-        ctx.fillStyle = 'rgba(0, 255, 200, 0.9)';
+        ctx.fillStyle = '#10b981';
         ctx.beginPath();
-        ctx.arc(satAx - dx * 0.1, satAy - dy * 0.1, 5, 0, Math.PI * 2);
+        ctx.arc(satAx - dx * 0.1, satAy - dy * 0.1, 4.5, 0, Math.PI * 2);
         ctx.fill();
       }
 
@@ -262,38 +305,34 @@ export class OrbitVisualizer {
         satBx -= dx;
         satBy -= dy;
 
-        // Draw Sat B Thruster Burn Plume
-        ctx.strokeStyle = 'rgba(255, 180, 0, 0.85)';
+        ctx.strokeStyle = '#d97706';
         ctx.lineWidth = 2.5;
         ctx.beginPath();
         ctx.moveTo(satBx + dx, satBy + dy);
         ctx.lineTo(satBx, satBy);
         ctx.stroke();
 
-        ctx.fillStyle = 'rgba(255, 200, 0, 0.9)';
+        ctx.fillStyle = '#f59e0b';
         ctx.beginPath();
-        ctx.arc(satBx + dx * 0.1, satBy + dy * 0.1, 5, 0, Math.PI * 2);
+        ctx.arc(satBx + dx * 0.1, satBy + dy * 0.1, 4.5, 0, Math.PI * 2);
         ctx.fill();
       }
     } else if (this.whoManeuvers === 'none' && progress >= 0.70) {
-      // User chose to TEST COLLISION (No maneuver!)
       isColliding = true;
       const flash = Math.sin(Date.now() * 0.02) > 0;
 
-      // Shockwave rings
-      ctx.strokeStyle = flash ? '#ff3b30' : 'rgba(255, 59, 48, 0.3)';
+      ctx.strokeStyle = flash ? '#dc2626' : 'rgba(220, 38, 38, 0.35)';
       ctx.lineWidth = 3;
       ctx.beginPath();
       ctx.arc(tcaPointX, tcaPointY, 35 + (Date.now() % 500) * 0.08, 0, Math.PI * 2);
       ctx.stroke();
 
-      ctx.fillStyle = 'rgba(255, 59, 48, 0.25)';
+      ctx.fillStyle = 'rgba(239, 68, 68, 0.22)';
       ctx.beginPath();
       ctx.arc(tcaPointX, tcaPointY, 25, 0, Math.PI * 2);
       ctx.fill();
 
-      // Flashing Collision Banner
-      ctx.fillStyle = '#ff3b30';
+      ctx.fillStyle = '#dc2626';
       ctx.font = 'bold 12px JetBrains Mono, monospace';
       ctx.textAlign = 'center';
       ctx.fillText('CRITICAL: ORBITAL COLLISION IMPACT DETECTED!', tcaPointX, tcaPointY - 45);
@@ -303,49 +342,66 @@ export class OrbitVisualizer {
     if (this.showCovariance && !isColliding) {
       ctx.save();
       ctx.translate(tcaPointX, tcaPointY);
-      ctx.strokeStyle = isAvoided ? 'rgba(0, 255, 136, 0.6)' : 'rgba(255, 59, 48, 0.85)';
-      ctx.fillStyle = isAvoided ? 'rgba(0, 255, 136, 0.08)' : 'rgba(255, 59, 48, 0.18)';
-      ctx.lineWidth = 2;
+      ctx.strokeStyle = isAvoided ? 'rgba(5, 150, 105, 0.7)' : 'rgba(220, 38, 38, 0.75)';
+      ctx.fillStyle = isAvoided ? 'rgba(16, 185, 129, 0.12)' : 'rgba(239, 68, 68, 0.14)';
+      ctx.lineWidth = 1.6;
       ctx.setLineDash([4, 4]);
       ctx.beginPath();
-      ctx.ellipse(0, 0, 52, 30, 0.35, 0, Math.PI * 2);
+      ctx.ellipse(0, 0, 48, 36, 0.25, 0, Math.PI * 2);
       ctx.stroke();
       ctx.fill();
+      ctx.setLineDash([]);
 
-      // TCA Label
-      ctx.fillStyle = isAvoided ? '#00ff88' : '#ff453a';
-      ctx.font = 'bold 10px JetBrains Mono, monospace';
-      ctx.textAlign = 'center';
+      // Threat center dot
+      ctx.fillStyle = isAvoided ? '#059669' : '#dc2626';
+      ctx.beginPath();
+      ctx.arc(0, 0, 3.5, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Clean white/dark pill badge placed cleanly in upper-left open sky next to TCA zone
       const realMiss = this.scenario?.missDistanceMeters || 142;
-      const label = isAvoided 
-        ? `TCA EXPANDED (${(3.2 * this.maneuverMagnitude).toFixed(1)} km - SAFE)` 
+      const label = isAvoided
+        ? `TCA EXPANDED (${(3.2 * this.maneuverMagnitude).toFixed(1)} km - SAFE)`
         : `TCA THREAT ZONE (${realMiss} m)`;
-      ctx.fillText(label, 0, -38);
+      ctx.font = 'bold 9.5px JetBrains Mono, monospace';
+      const tw = ctx.measureText(label).width + 16;
+      const badgeCx = -74;
+      const badgeX = badgeCx - tw / 2;
+      const badgeY = -56;
+      ctx.fillStyle = isNight ? 'rgba(15, 23, 42, 0.92)' : '#ffffff';
+      ctx.strokeStyle = isAvoided ? '#059669' : '#dc2626';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.roundRect(badgeX, badgeY, tw, 18, 4);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = isAvoided ? (isNight ? '#34d399' : '#047857') : (isNight ? '#f87171' : '#b91c1c');
+      ctx.textAlign = 'center';
+      ctx.fillText(label, badgeCx, badgeY + 12);
       ctx.restore();
     }
 
-    // Draw Velocity Vector Arrows
+    // Velocity Vectors
     if (this.showVelocityVectors) {
-      // Sat A Velocity Vector
-      ctx.strokeStyle = '#00e5ff';
-      ctx.lineWidth = 2;
+      ctx.strokeStyle = isNight ? '#38bdf8' : '#2563eb';
+      ctx.lineWidth = 1.8;
       ctx.beginPath();
       ctx.moveTo(satAx, satAy);
-      ctx.lineTo(satAx + 32, satAy - 18);
+      ctx.lineTo(satAx + 30, satAy - 16);
       ctx.stroke();
 
-      // Sat B Velocity Vector
-      ctx.strokeStyle = '#ff9500';
+      ctx.strokeStyle = isNight ? '#fb923c' : '#ea580c';
       ctx.beginPath();
       ctx.moveTo(satBx, satBy);
-      ctx.lineTo(satBx - 30, satBy + 16);
+      ctx.lineTo(satBx - 28, satBy + 15);
       ctx.stroke();
     }
 
-    // Draw ISL Laser Link beam between Sat A and Sat B
+    // ISL Crosslink Beam & Packet
     if (!isColliding) {
-      ctx.strokeStyle = 'rgba(0, 229, 255, 0.75)';
-      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = isNight ? 'rgba(56, 189, 248, 0.7)' : 'rgba(37, 99, 235, 0.5)';
+      ctx.lineWidth = 1.4;
       ctx.setLineDash([4, 4]);
       ctx.beginPath();
       ctx.moveTo(satAx, satAy);
@@ -353,25 +409,24 @@ export class OrbitVisualizer {
       ctx.stroke();
       ctx.setLineDash([]);
 
-      // Draw Animated ISL Data Packet
       const packetProgress = (Date.now() % 1000) / 1000;
       const packetX = satAx + (satBx - satAx) * packetProgress;
       const packetY = satAy + (satBy - satAy) * packetProgress;
-      ctx.fillStyle = '#00e5ff';
+      ctx.fillStyle = isNight ? '#38bdf8' : '#1d4ed8';
       ctx.beginPath();
-      ctx.arc(packetX, packetY, 3.5, 0, Math.PI * 2);
+      ctx.arc(packetX, packetY, 3.2, 0, Math.PI * 2);
       ctx.fill();
     }
 
-    // Draw Spacecraft Showcases (Sat A and Sat B)
+    // Draw Spacecraft Showcases
     const satA = this.scenario?.satA || { satelliteId: 'SAT_A', satClass: 'LEO_COMM' };
     const satB = this.scenario?.satB || { satelliteId: 'SAT_B', satClass: 'LEO_COMM' };
 
     const isBurningA = isAvoided && (this.whoManeuvers === 'satA' || this.whoManeuvers === 'both');
     const isBurningB = isAvoided && (this.whoManeuvers === 'satB' || this.whoManeuvers === 'both');
 
-    this.drawSpacecraftShowcase(ctx, satAx, satAy, '#00e5ff', satA, isBurningA, isColliding, 0.32 * this.maneuverMagnitude, false);
-    this.drawSpacecraftShowcase(ctx, satBx, satBy, '#ff9500', satB, isBurningB, isColliding, 0.35 * this.maneuverMagnitude, true);
+    this.drawSpacecraftShowcase(ctx, satAx, satAy, isNight ? '#38bdf8' : '#2563eb', satA, isBurningA, isColliding, 0.32 * this.maneuverMagnitude, false);
+    this.drawSpacecraftShowcase(ctx, satBx, satBy, isNight ? '#fb923c' : '#ea580c', satB, isBurningB, isColliding, 0.35 * this.maneuverMagnitude, true);
 
     // If 3-Way Cluster: Draw Satellite C (Defunct Debris)
     if (this.scenario?.is3Way && this.scenario?.satC) {
@@ -612,23 +667,28 @@ export class OrbitVisualizer {
       ctx.fill();
     }
 
-    // --- 3. TELEMETRY & SPEC CARD ---
-    const cardW = 160;
-    const cardH = 46;
-    const cardX = 22;
-    const cardY = -22;
+    // --- 3. TELEMETRY & SPEC CALLOUT CARD ---
+    const isNight = document.body.classList.contains('night-theme');
+    const cardW = 166;
+    const cardH = 48;
+    const cardX = 20;
+    const cardY = -24;
 
-    ctx.fillStyle = 'rgba(10, 16, 28, 0.92)';
+    ctx.fillStyle = isNight
+      ? 'rgba(13, 25, 48, 0.94)'
+      : (isSatB ? '#fff7ed' : '#eff6ff');
     ctx.strokeStyle = themeColor;
-    ctx.lineWidth = 1;
-    ctx.fillRect(cardX, cardY, cardW, cardH);
-    ctx.strokeRect(cardX, cardY, cardW, cardH);
+    ctx.lineWidth = 1.25;
+    ctx.beginPath();
+    ctx.roundRect(cardX, cardY, cardW, cardH, 6);
+    ctx.fill();
+    ctx.stroke();
 
     // Name & Class badge
-    ctx.fillStyle = '#ffffff';
+    ctx.fillStyle = isNight ? '#f8fafc' : '#0f172a';
     ctx.font = 'bold 10px JetBrains Mono, monospace';
     ctx.textAlign = 'left';
-    ctx.fillText(sat.satelliteId, cardX + 7, cardY + 13);
+    ctx.fillText(sat.satelliteId, cardX + 8, cardY + 14);
 
     // Dynamic Altitude & Velocity
     let altVel = '550 km | 7.59 km/s';
@@ -636,81 +696,167 @@ export class OrbitVisualizer {
     else if (isCrewed) altVel = '410 km | 7.66 km/s';
     else if (isDefunct) altVel = '550 km | 14.2 km/s (DEAD)';
 
-    ctx.fillStyle = '#94a3b8';
-    ctx.font = '8px JetBrains Mono, monospace';
-    ctx.fillText(altVel, cardX + 7, cardY + 24);
+    ctx.fillStyle = isNight ? '#94a3b8' : '#475569';
+    ctx.font = '8.5px JetBrains Mono, monospace';
+    ctx.fillText(altVel, cardX + 8, cardY + 26);
 
     // Status / Constraint Description
-    let statusDesc = isDefunct 
-      ? '⚠️ NO PROPULSION (DEFUNCT)'
-      : (isCrewed ? '👨‍🚀 4 CREW (WEIGHT=∞)' : (isGEO ? '🔒 ITU SLOT RESTRICTED' : (isByzantine ? '🚨 FRAUD / ADVERSARIAL' : (isFormation ? '🔗 3-SAT (3.4x COUPLING)' : `PROP: ${sat.fuelRemainingPct}% (${sat.fuelCategory})`))));
-    
+    let statusDesc = isDefunct
+      ? 'NO PROPULSION (DEFUNCT)'
+      : (isCrewed ? '4 CREW (WEIGHT = INF)' : (isGEO ? 'ITU SLOT RESTRICTED' : (isByzantine ? 'FRAUD / ADVERSARIAL' : (isFormation ? '3-SAT (3.4x COUPLING)' : `PROP: ${sat.fuelRemainingPct}% (${sat.fuelCategory})`))));
+
     if (isBurning) {
       statusDesc = `BURNING Δv: ${burnDv.toFixed(2)} m/s`;
     } else if (isColliding) {
       statusDesc = 'COLLISION COURSE!';
     }
 
-    ctx.fillStyle = isBurning ? '#4ade80' : (isDefunct || isColliding || isByzantine ? '#f87171' : themeColor);
-    ctx.font = 'bold 8px JetBrains Mono, monospace';
-    ctx.fillText(statusDesc, cardX + 7, cardY + 36);
+    ctx.fillStyle = isBurning
+      ? (isNight ? '#4ade80' : '#047857')
+      : (isDefunct || isColliding || isByzantine ? (isNight ? '#f87171' : '#b91c1c') : (isNight ? themeColor : (isSatB ? '#c2410c' : '#1d4ed8')));
+    ctx.font = 'bold 8.5px JetBrains Mono, monospace';
+    ctx.fillText(statusDesc, cardX + 8, cardY + 39);
 
     ctx.restore();
   }
 
   drawHUDOverlay(ctx, w, h, isAvoided, isColliding) {
+    const isNight = document.body.classList.contains('night-theme');
     const sc = this.scenario || {};
     const tcaSec = sc.tcaSeconds || 94.0;
     const missDistM = sc.missDistanceMeters || 142.0;
     const relSpeed = sc.relativeSpeedKmS || 14.82;
     const pcVal = sc.pcValue || '1.84e-3';
 
-    // Kinetic impact energy for 500kg craft
     const keGj = (0.5 * 500.0 * Math.pow(relSpeed * 1000.0, 2) / 1e9).toFixed(1);
     const tntTons = (keGj / 4.184).toFixed(1);
-
     const isHighThreat = parseFloat(pcVal) >= 1e-4 || missDistM < 100 || sc.satB?.isDefunct || sc.satB?.isCrewed;
 
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.90)';
-    ctx.fillRect(15, 15, 260, 100);
-    ctx.strokeStyle = isColliding ? '#ff3b30' : (isHighThreat ? '#ff9500' : 'rgba(0, 229, 255, 0.4)');
-    ctx.lineWidth = isColliding ? 2 : 1;
-    ctx.strokeRect(15, 15, 260, 100);
+    ctx.save();
+    ctx.fillStyle = isNight ? 'rgba(13, 25, 48, 0.92)' : 'rgba(255, 255, 255, 0.95)';
+    ctx.strokeStyle = isColliding ? '#dc2626' : (isNight ? 'rgba(56, 189, 248, 0.35)' : '#cbd5e1');
+    ctx.lineWidth = isColliding ? 1.8 : 1.1;
+    ctx.beginPath();
+    ctx.roundRect(14, 14, 272, 102, 8);
+    ctx.fill();
+    ctx.stroke();
 
-    // Banner Header
-    ctx.fillStyle = isColliding ? '#ff3b30' : (isHighThreat ? '#ff9500' : '#38bdf8');
-    ctx.font = 'bold 9px JetBrains Mono, monospace';
+    ctx.fillStyle = isColliding ? '#dc2626' : (isHighThreat ? (isNight ? '#fbbf24' : '#b45309') : (isNight ? '#38bdf8' : '#0e2246'));
+    ctx.font = 'bold 9.5px JetBrains Mono, monospace';
     ctx.textAlign = 'left';
     ctx.fillText(
-      isColliding 
-        ? '⚠️ CRITICAL IMPACT DETECTED!' 
-        : (isHighThreat ? '🚨 NASA RED-ALERT CONJUNCTION' : '🛰️ ORBITAL CONJUNCTION RADAR'), 
-      25, 30
+      isColliding
+        ? 'CRITICAL IMPACT DETECTED!'
+        : (isHighThreat ? '▲ NASA RED-ALERT CONJUNCTION' : 'ORBITAL CONJUNCTION RADAR'),
+      24, 31
     );
 
     const timeRemaining = Math.max(0, (tcaSec * (1 - this.simTime))).toFixed(1);
-    ctx.fillStyle = '#94a3b8';
-    ctx.font = '9px JetBrains Mono, monospace';
-    ctx.fillText(`TCA Countdown: ${timeRemaining} s | Rel: ${relSpeed} km/s`, 25, 46);
-    ctx.fillText(`Kinetic Energy: ${keGj} GJ (~${tntTons} Tons TNT)`, 25, 60);
+    ctx.fillStyle = isNight ? '#cbd5e1' : '#334155';
+    ctx.font = '9.5px JetBrains Mono, monospace';
+    ctx.fillText(`TCA Countdown: ${timeRemaining} s | Rel: ${relSpeed} km/s`, 24, 48);
+    ctx.fillText(`Kinetic Energy: ${keGj} GJ (~${tntTons} Tons TNT)`, 24, 63);
 
     let missDistText = `${missDistM} m (HAZARD - Pc: ${pcVal})`;
-    let missColor = '#f87171';
+    let missColor = isNight ? '#f87171' : '#dc2626';
     if (isColliding) {
       missDistText = '0.0 m (IMPACT COLLISION!)';
-      missColor = '#ff3b30';
     } else if (isAvoided) {
-      missDistText = `${(2450 * this.maneuverMagnitude).toFixed(0)} m (SAFE SEPARATION)`;
-      missColor = '#4ade80';
+      const realPost = this.sgp4Trajectory?.post_burn_miss_m;
+      missDistText = realPost
+        ? `${realPost.toFixed(1)} m (SGP4+RK4 SAFE SEP)`
+        : `${(2450 * this.maneuverMagnitude).toFixed(0)} m (SAFE SEPARATION)`;
+      missColor = isNight ? '#4ade80' : '#047857';
     }
 
     ctx.fillStyle = missColor;
-    ctx.fillText(`Miss Distance: ${missDistText}`, 25, 75);
+    ctx.font = 'bold 9.5px JetBrains Mono, monospace';
+    ctx.fillText(`Miss Distance: ${missDistText}`, 24, 79);
 
-    // Mode and zoom indicator
-    ctx.fillStyle = '#64748b';
-    ctx.font = '8px JetBrains Mono, monospace';
-    ctx.fillText(`Zoom: ${this.zoom.toFixed(1)}x | Mode: ${this.maneuverDirection.toUpperCase()} | Engine: Python 3.12 GIM`, 25, 90);
+    ctx.fillStyle = isNight ? '#94a3b8' : '#64748b';
+    ctx.font = '8.5px JetBrains Mono, monospace';
+    const propLabel = this.sgp4Trajectory ? 'SGP4+RK4 J2' : 'Python 3.12 GIM';
+    ctx.fillText(`Zoom: ${this.zoom.toFixed(1)}x | Mode: ${this.maneuverDirection.toUpperCase()} | ${propLabel}`, 24, 96);
+    ctx.restore();
+
+    if (this.sgp4Trajectory?.frames?.length) {
+      this.drawSgp4RtnInset(ctx, w, h, isAvoided);
+    }
+  }
+
+  drawSgp4RtnInset(ctx, w, h, isAvoided) {
+    const isNight = document.body.classList.contains('night-theme');
+    const frames = this.sgp4Trajectory.frames;
+    const boxW = 216;
+    const boxH = 110;
+    const bx = 14;
+    const by = h - boxH - 14;
+
+    ctx.save();
+    ctx.fillStyle = isNight ? 'rgba(13, 25, 48, 0.94)' : 'rgba(255, 255, 255, 0.95)';
+    ctx.strokeStyle = isNight ? 'rgba(56, 189, 248, 0.45)' : '#cbd5e1';
+    ctx.lineWidth = 1.1;
+    ctx.beginPath();
+    ctx.roundRect(bx, by, boxW, boxH, 8);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = isNight ? '#38bdf8' : '#0e2246';
+    ctx.font = 'bold 8.5px JetBrains Mono, monospace';
+    ctx.textAlign = 'left';
+    const satTag = (this.scenario?.satA?.satelliteId || 'SAT-A').slice(0, 14);
+    ctx.fillText(`SGP4+RK4 RTN (${satTag})`, bx + 9, by + 15);
+
+    let maxSpan = 0.05;
+    frames.forEach(f => {
+      maxSpan = Math.max(maxSpan, Math.abs(f.rel_pre_rtn_km[0]), Math.abs(f.rel_pre_rtn_km[1]), Math.abs(f.rel_post_rtn_km[0]), Math.abs(f.rel_post_rtn_km[1]));
+    });
+    const cx = bx + boxW / 2;
+    const cy = by + 62;
+    const scale = 36 / maxSpan;
+
+    ctx.fillStyle = isNight ? '#38bdf8' : '#2563eb';
+    ctx.beginPath();
+    ctx.arc(cx, cy, 3.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.strokeStyle = isNight ? 'rgba(248, 113, 113, 0.78)' : '#dc2626';
+    ctx.lineWidth = 1.4;
+    ctx.setLineDash([3, 3]);
+    ctx.beginPath();
+    frames.forEach((f, idx) => {
+      const px = cx + f.rel_pre_rtn_km[1] * scale;
+      const py = cy - f.rel_pre_rtn_km[0] * scale;
+      if (idx === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    });
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    if (isAvoided) {
+      ctx.strokeStyle = '#059669';
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      frames.forEach((f, idx) => {
+        const px = cx + f.rel_post_rtn_km[1] * scale;
+        const py = cy - f.rel_post_rtn_km[0] * scale;
+        if (idx === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      });
+      ctx.stroke();
+    }
+
+    const fIdx = Math.min(frames.length - 1, Math.max(0, Math.floor(this.simTime * (frames.length - 1))));
+    const curF = frames[fIdx];
+    const relPt = isAvoided ? curF.rel_post_rtn_km : curF.rel_pre_rtn_km;
+    ctx.fillStyle = isAvoided ? '#059669' : '#ea580c';
+    ctx.beginPath();
+    ctx.arc(cx + relPt[1] * scale, cy - relPt[0] * scale, 4, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = isNight ? '#94a3b8' : '#475569';
+    ctx.font = '8.5px JetBrains Mono, monospace';
+    const dNow = isAvoided ? curF.post_burn_dist_m : curF.pre_burn_dist_m;
+    ctx.fillText(`t=${curF.t_rel_s}s | Sep=${dNow.toFixed(0)}m`, bx + 9, by + boxH - 8);
+    ctx.restore();
   }
 }
 

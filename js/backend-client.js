@@ -86,8 +86,20 @@ export class S2SCANBackendClient {
     return data;
   }
 
-  // Advance protocol state via Python S2SCANGIMEngine & SatelliteAgent
-  async stepProtocol({ scenarioId = 'scen_leo_standard', currentStage = 0, byzantineInjected = false, scenarioData = null }) {
+  // Advance protocol state via Python Phase-2 BAA, Fairness, Safe-Abort & Reputation Engine
+  async stepProtocol({
+    scenarioId = 'scen_leo_standard',
+    currentStage = 0,
+    byzantineInjected = false,
+    packetDrop = false,
+    pObs = 0.5,
+    observedBurnB = false,
+    fallbackMode = 'safe_abort',
+    mutualBurnM = 1.0,
+    reputationB = null,
+    coeffs = null,
+    scenarioData = null
+  }) {
     const t0 = performance.now();
     const res = await fetch(`${this.baseUrl}/api/protocol/step`, {
       method: 'POST',
@@ -96,6 +108,17 @@ export class S2SCANBackendClient {
         scenario_id: scenarioId,
         current_stage: currentStage,
         byzantine_injected: byzantineInjected,
+        packet_drop: packetDrop,
+        p_obs: pObs,
+        observed_burn_b: observedBurnB,
+        fallback_mode: fallbackMode,
+        mutual_burn_m: mutualBurnM,
+        reputation_b: reputationB,
+        alpha: coeffs?.alpha ?? 0.25,
+        beta: coeffs?.beta ?? 0.30,
+        gamma: coeffs?.gamma ?? 0.20,
+        delta: coeffs?.delta ?? 0.15,
+        eta: coeffs?.eta ?? 0.10,
         scenario_data: scenarioData
       })
     });
@@ -129,7 +152,14 @@ export class S2SCANBackendClient {
       is_defunct_b: params.isDefunctB ?? false,
       tca_seconds: params.tcaSeconds ?? 94.0,
       current_t: params.currentT ?? 15.0,
-      lambda_urgency: params.lambdaUrgency ?? 15.0
+      lambda_urgency: params.lambdaUrgency ?? 15.0,
+      alpha: params.alpha ?? 0.25,
+      beta: params.beta ?? 0.30,
+      gamma: params.gamma ?? 0.20,
+      delta: params.delta ?? 0.15,
+      eta: params.eta ?? 0.10,
+      reputation_a: params.reputationA ?? 1.0,
+      reputation_b: params.reputationB ?? 1.0
     };
 
     const res = await fetch(`${this.baseUrl}/api/game_theory/solve`, {
@@ -155,7 +185,10 @@ export class S2SCANBackendClient {
       category: params.category || 'HIGH',
       salt_hex: params.saltHex || null,
       commitment_hash: params.commitmentHash || null,
-      tamper_claim: params.tamperClaim || null
+      tamper_claim: params.tamperClaim || null,
+      true_fuel_pct: params.trueFuelPct ?? 85.0,
+      observed_lower_bound: params.observedLowerBound ?? null,
+      p_obs: params.pObs ?? 0.5
     };
 
     const res = await fetch(`${this.baseUrl}/api/crypto/verify`, {
@@ -174,13 +207,24 @@ export class S2SCANBackendClient {
     return data;
   }
 
-  // Execute authentic loopback UDP socket exchange between ports 9001 and 9002
-  async runSocketExchange(rounds = 3) {
+  // Execute authentic loopback UDP socket exchange with configurable drop rate & Safe-Abort
+  async runSocketExchange(options = {}) {
     const t0 = performance.now();
+    const payload = typeof options === 'number'
+      ? {}
+      : {
+          drop_rate: options.dropRate ?? 0.0,
+          drop_stage: options.dropStage ?? null,
+          fallback_mode: options.fallbackMode ?? 'safe_abort',
+          mutual_burn_m: options.mutualBurnM ?? 1.0,
+          observed_burn_b: options.observedBurnB ?? false,
+          b_lies: options.bLies ?? false,
+          p_obs: options.pObs ?? 0.5
+        };
     const res = await fetch(`${this.baseUrl}/api/socket/run_exchange`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ rounds })
+      body: JSON.stringify(payload)
     });
 
     if (!res.ok) {
@@ -205,7 +249,72 @@ export class S2SCANBackendClient {
     return data;
   }
 
-  // Fetch 1,000-trial Monte Carlo benchmark results
+  // Fetch 200k Phase-2 Research Benchmarks + Generated Chart Paths
+  async getResearchBenchmarks(regenerate = false) {
+    const t0 = performance.now();
+    const res = await fetch(`${this.baseUrl}/api/research/benchmarks?regenerate=${regenerate ? 'true' : 'false'}`);
+    if (!res.ok) {
+      throw new Error(`Python Research Benchmarks Error (${res.status})`);
+    }
+    const data = await res.json();
+    data.latencyMs = Math.round(performance.now() - t0);
+    return data;
+  }
+
+  // Execute live Section 5.9 reproducibility & boundary verification suite
+  async runVerificationSuite() {
+    const t0 = performance.now();
+    const res = await fetch(`${this.baseUrl}/api/research/verify`, { method: 'POST' });
+    if (!res.ok) {
+      throw new Error(`Python Verification Error (${res.status})`);
+    }
+    const data = await res.json();
+    data.latencyMs = Math.round(performance.now() - t0);
+    return data;
+  }
+
+  // Reset session peer reputation strikes
+  async resetReputation() {
+    const res = await fetch(`${this.baseUrl}/api/reputation/reset`, { method: 'POST' });
+    return res.ok ? await res.json() : null;
+  }
+
+  // Fetch SQLite-persisted peer reputation state
+  async getReputationStatus() {
+    const res = await fetch(`${this.baseUrl}/api/reputation/status`);
+    return res.ok ? await res.json() : null;
+  }
+
+  // Export or merge signed peer reputation gossip snapshot
+  async syncReputationSnapshot(snapshot = null) {
+    const res = await fetch(`${this.baseUrl}/api/reputation/sync`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: snapshot ? JSON.stringify(snapshot) : 'null'
+    });
+    return res.ok ? await res.json() : null;
+  }
+
+  // Compute real SGP4 + RK4 J2 orbital encounter & thrust trajectory
+  async getSgp4Trajectory(params = {}) {
+    const res = await fetch(`${this.baseUrl}/api/orbital/trajectory`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        sat_a_name: params.satAName || 'STARLINK-3104',
+        sat_b_name: params.satBName || 'ONEWEB-0412',
+        delta_v_m_s: params.deltaVMps ?? 0.45,
+        burn_direction: params.burnDirection || 'intrack',
+        mover: params.mover || 'satA',
+        tca_seconds: params.tcaSeconds ?? 94.0,
+        miss_distance_m: params.missDistanceM ?? 142.0
+      })
+    });
+    if (!res.ok) throw new Error(`SGP4 Trajectory Error (${res.status})`);
+    return await res.json();
+  }
+
+  // Fetch Monte Carlo benchmark summary
   async getBenchmarksSummary() {
     const t0 = performance.now();
     const res = await fetch(`${this.baseUrl}/api/benchmarks/summary`);

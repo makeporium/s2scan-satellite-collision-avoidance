@@ -360,28 +360,26 @@ export class PresentationMode {
             <div class="pres-card">
               <h4>Layer 1: SHA-256 State Commitment</h4>
               <p style="font-size: 12px; color: var(--text-secondary); line-height: 1.6;">
-                Fuel is discretized into 4 standardized operational categories: CRITICAL (0-15%), LOW (16-40%), NOMINAL (41-75%), HIGH (76-100%).
+                Fuel is quantized into 3 standardized tiers: LOW (&lt; 33.3%), MEDIUM (33.3–66.7%), HIGH (&ge; 66.7%).
               </p>
               <div style="background: #060912; border: 1px solid rgba(14, 165, 233, 0.3); padding: 8px; border-radius: 4px; font-family: var(--font-mono); font-size: 11px; color: #38bdf8; margin: 8px 0;">
-                H = SHA-256( Category || ":" || Secret_Salt )
+                H = SHA-256( Category || ":" || Secret_Salt ) + Pedersen NIZKP
               </div>
               <p style="font-size: 12px; color: var(--text-secondary); line-height: 1.5;">
-                • <strong>Stage 3:</strong> B publishes only hash $H$ (Hiding Property).<br>
-                • <strong>Stage 5:</strong> B reveals (Category, Salt). A re-hashes and asserts equality (Binding Property). B cannot change its story!
+                • <strong>Stage 3:</strong> Sealed commit only (plaintext hidden).<br>
+                • <strong>Stage 4:</strong> Reveal verified by SHA-256 + Behavioral Admissibility Attestation (BAA) against observed burns!
               </p>
             </div>
 
             <div class="pres-card">
-              <h4>Layer 2: Remote Hardware Attestation</h4>
+              <h4>Layer 2: Behavioral Admissibility &amp; Registry Attestation</h4>
               <p style="font-size: 12px; color: var(--text-secondary); line-height: 1.6;">
-                What stops B from committing to "CRITICAL" when its tank is 85% full?
+                What stops B from committing to "LOW" when its tank is 85% full?
               </p>
               <ul style="font-size: 12px; color: var(--text-secondary); line-height: 1.6; margin-top: 6px;">
-                <li>Propellant transducers connect directly to an on-chip <strong>Hardware Secure Enclave</strong> via isolated buses, bypassing flight software.</li>
-                <li>The enclave signs the category using a factory-burned Ed25519 private key:
-                  <code>Sign(EnclaveKey, Category || Nonce || Time)</code>
-                </li>
-                <li>Software tampering mathematically breaks the signature!</li>
+                <li><strong>BAA Check:</strong> Independent tracking establishes a physical lower bound; contradicting claims are rejected and penalized.</li>
+                <li><strong>Residual Lie Space R(O):</strong> Falls linearly as observation richness p_obs rises (0.0% rational lies past p_obs = 0.50).</li>
+                <li><strong>ITU Registry Certs:</strong> Non-fuel terms are Ed25519-signed by the Space Registry.</li>
               </ul>
               <div style="background: rgba(16, 185, 129, 0.1); border: 1px solid #10b981; padding: 6px 10px; border-radius: 4px; font-size: 11px; color: #10b981; margin-top: 8px;">
                 ✓ Cheating eliminated under polynomial-time computational bounds.
@@ -522,47 +520,39 @@ export class PresentationMode {
         `
       },
       {
-        title: '11. Empirical Monte Carlo Scorecard: 1,000-Run Proof',
-        notes: 'Walk through the 1,000-run scorecard: 100.0% safety vs. 90.9% (Baseline 1, 91 crashes, 172 violations) and 53.9% (Baseline 2, 461 crashes due to 15-min human latency). S2SCAN median latency is 0.260s (3,461x speedup).',
+        title: '11. Empirical Monte Carlo Scorecard: 200,000-Trial Phase-2 Proof',
+        notes: 'Walk through the 200,000-trial deterministic scorecard: BAA reduces offload from 33.29% to 0.0%, Safe-Abort closes the 49.97% inclination loophole, and 5-strike reputation preserves 54.3%–82.2% of victim fuel.',
         html: `
           <div class="docs-table-wrapper" style="margin-bottom: 16px;">
             <table class="prj-academic-table" style="font-size: 12px;">
               <thead>
                 <tr>
-                  <th>Performance Metric</th>
-                  <th style="color: #10b981;">S2SCAN Protocol</th>
-                  <th style="color: #f59e0b;">Baseline 1 (Random Coin-Flip)</th>
-                  <th style="color: #ef4444;">Baseline 2 (Human Ground Loop)</th>
+                  <th>Objective</th>
+                  <th style="color: #ef4444;">Without Proposed Mechanism</th>
+                  <th style="color: #10b981;">S2SCAN Phase-2 (200k Trials)</th>
                 </tr>
               </thead>
               <tbody>
                 <tr>
-                  <td><strong>Avoidance Safety Rate</strong></td>
-                  <td style="color: #10b981; font-weight: 700;">100.0% (1,000/1,000)</td>
-                  <td style="color: #f59e0b;">90.9% (909/1,000)</td>
-                  <td style="color: #ef4444;">53.9% (539/1,000)</td>
+                  <td><strong>Single-Liar Fuel Offload</strong></td>
+                  <td style="color: #ef4444;">33.29% (0% detected)</td>
+                  <td style="color: #10b981; font-weight: 700;">R(O) = 33.3%(1 - p_obs); 0.0% rational &ge; 0.50</td>
                 </tr>
                 <tr>
-                  <td><strong>Physical Crashes</strong></td>
-                  <td style="color: #10b981; font-weight: 700;">0 Crashes</td>
-                  <td style="color: #f59e0b;">91 Collisions</td>
-                  <td style="color: #ef4444;">461 Collisions</td>
+                  <td><strong>Backup-Rule Exploitation</strong></td>
+                  <td style="color: #ef4444;">49.97% (Legacy Inclination)</td>
+                  <td style="color: #10b981; font-weight: 700;">0.0% committed / m = 1.0 Safe-Abort</td>
                 </tr>
                 <tr>
-                  <td><strong>Median Latency (P50)</strong></td>
-                  <td style="color: #0ea5e9; font-weight: 700;">0.260 seconds</td>
-                  <td>0.001 seconds</td>
-                  <td>900.000 seconds (15 min)</td>
+                  <td><strong>Formula Manipulation</strong></td>
+                  <td style="color: #ef4444;">100.0% (Unattested)</td>
+                  <td style="color: #10b981; font-weight: 700;">83.15% &rarr; 0.0% (Registry + BAA)</td>
                 </tr>
                 <tr>
-                  <td><strong>Decision Speedup vs. Ground</strong></td>
-                  <td style="color: #f59e0b; font-weight: 700;">3,461× Speedup</td>
-                  <td>N/A</td>
-                  <td>Reference Baseline</td>
+                  <td><strong>Repeated Fuel-Draining</strong></td>
+                  <td style="color: #ef4444;">0.0% fuel left (100% drained)</td>
+                  <td style="color: #10b981; font-weight: 700;">54.3%–82.2% preserved (6.2–25.0 turns)</td>
                 </tr>
-                <tr>
-                  <td><strong>Operational Constraint Violations</strong></td>
-                  <td style="color: #10b981; font-weight: 700;">0 Violations</td>
                   <td style="color: #ef4444;">172 Violations</td>
                   <td>N/A (Timeouts)</td>
                 </tr>

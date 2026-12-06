@@ -1,0 +1,7 @@
+objective,without_mechanism,with_mechanism
+Fuel-lie detection (single liar),0% detected; succeeds in 33.3% of cases,Residual R(O)=33.3%(1-p_obs); deterred to 0.0% past p_obs=0.5
+Fuel-lie detection (both strategic),Not applicable (no behavioral check exists),Mis-allocation falls from 33.5% to 0.0%; 5-config band 17.1%-19.6% at p_obs=0.5
+Backup-rule exploitation,Profitable in 50.0% of cases,0.0% once committed; pre-commit m=1.0 -> 0.0% gain (2.0x fuel)
+Formula manipulation,100.0% (always manipulable),Falls from 83.2% to 0.0% as p_obs rises
+Fuel-draining attack,Victim drained to 0% fuel in 100% of runs,Victim retains 54.3%-82.2% fuel; attacker flagged in 6.2-24.8 encounters
+Safety on failure (Safe-Abort),Exploitable by unilateral comm drop,Verified physical safety & non-exploitable Cases 1-4

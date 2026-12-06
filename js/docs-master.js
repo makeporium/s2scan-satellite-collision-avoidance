@@ -523,133 +523,52 @@ export const DOCS_CHAPTERS = {
   },
 
   ch4: {
-    title: 'Chapter 4: What the 1,000 Monte Carlo Experiments Proved',
+    title: 'Chapter 4: What the 200,000 Phase-2 Monte Carlo Experiments Proved',
     html: `
-      <h3>Chapter 4: 1,000-Run Monte Carlo Empirical Analysis & Benchmark Proofs</h3>
+      <h3>Chapter 4: 200,000-Trial Phase-2 Empirical Analysis &amp; Verification Proofs</h3>
 
       <div class="docs-callout docs-callout-lead">
-        <strong>Overview:</strong> To satisfy rigorous scientific peer review, S2SCAN was benchmarked through an automated 1,000-run Monte Carlo campaign against two standard industry baselines. This chapter provides a complete forensic analysis of the experimental findings, explaining exactly why competing methods failed and how S2SCAN maintained a 100.0% safety envelope.
+        <strong>Overview:</strong> S2SCAN Phase-2 is evaluated across five deterministic 200,000-trial / 2,000&times;120-encounter experiments (seeds 42, 99, 7, 11, 23) verified bit-for-bit by SHA-256 double-runs in <code>backend/verify_simulations.py</code>.
       </div>
 
-      <h4>4.1 What is a Monte Carlo Experiment and Why Was It Necessary?</h4>
-      <p>
-        In engineering research, testing an algorithm on 2 or 3 hand-picked scenarios proves almost nothing. An algorithm might work perfectly in a symmetrical test case, but fail catastrophically when encountering unusual orbital inclinations, extreme relative velocities, or low-fuel satellites.
-      </p>
-      <p>
-        Our automated test harness (<code>backend/monte_carlo_engine.py</code>) generated <strong>1,000 randomized conjunction encounters</strong> across realistic orbital regimes:
-      </p>
+      <h4>4.1 Phase-2 Experimental Suite (<code>backend/research_benchmarks.py</code>)</h4>
       <ul>
-        <li><strong>Orbital Regimes:</strong> 700 encounters in Low Earth Orbit (LEO, 400-800 km), 150 in Medium Earth Orbit (MEO, 20,000 km), and 150 in Geostationary Orbit (GEO, 35,786 km).</li>
-        <li><strong>Initial Propellant Levels:</strong> Sampled uniformly from $5\%$ (critical reserve) to $95\%$ (full tank).</li>
-        <li><strong>Relative Velocities:</strong> Distributed normally from $1.5$ km/s (co-planar orbits) to $14.8$ km/s (retrograde crossing orbits).</li>
-        <li><strong>Warning Horizons (TCA):</strong> Ranging from $30$ seconds (extreme pop-up conjunctions) to $30$ minutes.</li>
-        <li><strong>Adversarial & Channel Noise:</strong> Inter-satellite link packet loss rates randomly distributed from $0\%$ to $30\%$, alongside simulated Byzantine fuel lying attacks.</li>
+        <li><strong>A1 Behavioral Admissibility (Seed 42):</strong> Naive fraudulent offload falls from 33.29% to 0.0% as p_obs rises; rational attackers cease lying at p_obs &ge; 0.50.</li>
+        <li><strong>Tables 4 &amp; 5 Both-Strategic Hardening (Seed 99):</strong> Mis-allocation drops from 33.51% to 0.0% and stays tightly within 17%–20% across 5 parameter configurations at p_obs = 0.5.</li>
+        <li><strong>A3 &amp; Table 6 Safe-Abort Trade-Off (Seed 7):</strong> Closes the 49.97% legacy inclination drop loophole to 0.0% once committed (and 0.0% pre-commit at mutual burn m = 1.0, 2.0&times; cost).</li>
+        <li><strong>A2 &amp; Table 7 Formula Manipulability (Seed 11):</strong> Registry-attested inputs + BAA bound manipulability from 83.15% to 0.0% (vs 100% unattested).</li>
+        <li><strong>B2 &amp; Table 8 Reputation Attrition (Seed 23):</strong> Across 2,000 &times; 120 repeated games, 5-strike tracking preserves 54.3%–82.2% victim fuel vs 0.0% unprotected.</li>
       </ul>
 
-      <h4>4.2 Grand Comparative Experimental Scorecard</h4>
+      <h4>4.2 Grand Comparative Phase-2 Scorecard (Chapter 6 Table 9)</h4>
       <div class="docs-table-wrapper">
         <table class="prj-academic-table">
           <thead>
             <tr>
-              <th>Performance Metric</th>
-              <th style="color: #10b981;">S2SCAN Protocol (This Work)</th>
-              <th style="color: #f59e0b;">Baseline 1 (Random Coin-Flip)</th>
-              <th style="color: #ef4444;">Baseline 2 (Human Ground Loop)</th>
+              <th>Objective</th>
+              <th style="color: #ef4444;">Without Proposed Mechanism</th>
+              <th style="color: #10b981;">With S2SCAN Phase-2 (This Work)</th>
             </tr>
           </thead>
           <tbody>
             <tr>
-              <td><strong>Avoidance Safety Rate</strong></td>
-              <td style="color: #10b981; font-weight: 700;">100.0% (1,000 / 1,000)</td>
-              <td style="color: #f59e0b;">90.9% (909 / 1,000)</td>
-              <td style="color: #ef4444;">53.9% (539 / 1,000)</td>
+              <td><strong>Single-Liar Fuel Offload</strong></td>
+              <td style="color: #ef4444;">33.29% (0% detected)</td>
+              <td style="color: #10b981; font-weight: 700;">R(O) = 33.3%(1 - p_obs); 0.0% rational &ge; 0.50</td>
             </tr>
             <tr>
-              <td><strong>Physical Collisions / Crashes</strong></td>
-              <td style="color: #10b981; font-weight: 700;">0 Crashes</td>
-              <td style="color: #f59e0b;">91 Collisions</td>
-              <td style="color: #ef4444;">461 Collisions</td>
+              <td><strong>Backup-Rule Exploitation</strong></td>
+              <td style="color: #ef4444;">49.97% (Legacy Inclination)</td>
+              <td style="color: #10b981; font-weight: 700;">0.0% committed / m = 1.0 Safe-Abort</td>
             </tr>
             <tr>
-              <td><strong>Median Decision Latency (P50)</strong></td>
-              <td style="color: #0ea5e9; font-weight: 700;">0.260 seconds</td>
-              <td>0.001 seconds</td>
-              <td>900.000 seconds (15 min)</td>
-            </tr>
-            <tr>
-              <td><strong>95th Percentile Latency (P95)</strong></td>
-              <td style="color: #0ea5e9; font-weight: 700;">1.624 seconds</td>
-              <td>0.001 seconds</td>
-              <td>900.000 seconds</td>
-            </tr>
-            <tr>
-              <td><strong>Decision Speedup vs. Ground</strong></td>
-              <td style="color: #f59e0b; font-weight: 700;">3,461× Speedup</td>
-              <td>N/A</td>
-              <td>Reference Baseline (1.0×)</td>
-            </tr>
-            <tr>
-              <td><strong>Hard Operational Violations</strong></td>
-              <td style="color: #10b981; font-weight: 700;">0 Violations</td>
-              <td style="color: #ef4444;">172 Violations</td>
-              <td>N/A (Timeouts)</td>
-            </tr>
-            <tr>
-              <td><strong>Bilateral Consensus Rate</strong></td>
-              <td>88.8% (888 runs)</td>
-              <td>N/A</td>
-              <td>N/A</td>
-            </tr>
-            <tr>
-              <td><strong>Tier 3 Autonomous Failsafe Rate</strong></td>
-              <td>11.2% (112 runs)</td>
-              <td>N/A</td>
-              <td>N/A</td>
+              <td><strong>Repeated Fuel-Draining Attack</strong></td>
+              <td style="color: #ef4444;">0.0% victim fuel left (100% drained)</td>
+              <td style="color: #10b981; font-weight: 700;">54.3%–82.2% preserved (6.2–25.0 turns)</td>
             </tr>
           </tbody>
         </table>
       </div>
-
-      <h4>4.3 Forensic Analysis: Why Did Baseline 1 Crash 91 Times?</h4>
-      <p>
-        Baseline 1 simulated the naive heuristic often suggested in literature: randomly flipping an unbiased coin (50/50) to decide which satellite maneuvers.
-      </p>
-      <p>
-        While mathematically simple, <strong>flipping a coin completely ignores orbital physics and operational constraints</strong>. In 1,000 trials, Baseline 1 committed <strong>172 catastrophic operational constraint violations</strong>:
-      </p>
-      <ul>
-        <li><strong>81 Fuel Starvation Disasters:</strong> The coin ordered a satellite with less than 5% fuel to perform a large maneuver. The satellite's electric thrusters flamed out midway through the burn due to propellant exhaustion, leaving the spacecraft directly in the collision path. Result: catastrophic impact.</li>
-        <li><strong>53 Geostationary ITU Slot Breaches:</strong> The coin ordered commercial telecommunications satellites in Geostationary Orbit (GEO) to maneuver, pushing them outside their internationally mandated $\pm 0.05^\circ$ longitude boxes. This caused severe RF frequency interference with adjacent satellites and violated United Nations ITU treaties.</li>
-        <li><strong>21 Debris Attribution Errors:</strong> The coin ordered non-maneuverable space debris or derelict rocket bodies with zero propulsion systems to move! Because dead debris cannot move, both objects held course and smashed into each other.</li>
-        <li><strong>17 Crewed Asset Disruptions:</strong> The coin unnecessarily forced crewed space habitats (ISS) to perform emergency station-keeping burns when an automated commercial craft was fully capable of dodging.</li>
-      </ul>
-      <p>
-        <strong>How S2SCAN Prevented All 172 Errors:</strong> In S2SCAN, constraints are not soft suggestions: they are <strong>hard infinite-weight overrides ($W = \infty$)</strong>. Dead debris, crewed craft, and GEO slots automatically receive infinite cost, mathematically forcing the maneuverable counterpart to execute the burn.
-      </p>
-
-      <h4>4.4 Forensic Analysis: Why Did Baseline 2 Crash 461 Times?</h4>
-      <p>
-        Baseline 2 modeled standard aerospace industry practice: human flight controllers on the ground receiving Conjunction Data Messages (CDMs), analyzing radar covariance, and drafting coordination emails (minimum response time = 15 minutes / 900 seconds).
-      </p>
-      <p>
-        In <strong>46.1% of all Monte Carlo trials (461 runs)</strong>, the Time of Closest Approach was under 15 minutes due to atmospheric drag perturbations or late radar updates. While human flight controllers in Germany, California, or Tokyo were waiting for email replies or paging on-call staff, the satellites crossed the collision plane and collided. Human-in-the-loop ground coordination is physically too slow to survive modern space traffic density.
-      </p>
-
-      <h4>4.5 Detailed Analysis of Publication Research Figures</h4>
-      <ul>
-        <li>
-          <strong>Figure 1: Cumulative Decision Latency Distribution (CDF):</strong>
-          Demonstrates that 50% of all S2SCAN negotiations converge in <strong>0.260 seconds</strong>, and 95% finish under <strong>1.624 seconds</strong>. The curve sharply plateaus at 1.8 seconds because S2SCAN's hardware watchdog timer (1.5s) terminates any stalled negotiation and immediately triggers Tier 3 unilateral burns.
-        </li>
-        <li>
-          <strong>Figure 2: Safety & Constraint Violations Comparative Bar Chart:</strong>
-          Graphically contrasts S2SCAN's 100.0% safety rate against Baseline 1 (90.9%) and Baseline 2 (53.9%), providing a breakdown of the 172 prevented errors.
-        </li>
-        <li>
-          <strong>Figure 3: Packet Loss Reliability Sweep (0% to 30% Link Drops):</strong>
-          Demonstrates that as inter-satellite link packet loss increases from 0% to 30%, bilateral consensus naturally decreases from 98% down to 72%. However, the <strong>overall collision safety rate remains flat at an invariant 100.0%</strong>! This proves that S2SCAN's Tier 3 autonomous unilateral fallback mechanism works seamlessly under real-world space communications degradation.
-        </li>
-      </ul>
     `
   },
 

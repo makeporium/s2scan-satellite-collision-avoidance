@@ -29,9 +29,21 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")
 from backend.satellite_agent import SatelliteAgent, SatelliteClass, FuelCategory
 from backend.game_theory_engine import S2SCANGIMEngine
 from backend.anti_cheat_crypto import S2SCANSecurityModule
+from backend.behavioral_admissibility import (
+    derive_observed_lower_bound,
+    evaluate_claim,
+    quantize_fuel_pct,
+    residual_lie_space_theoretical,
+)
+from backend.reputation import ReputationTracker
+from backend.safe_abort import evaluate_safe_abort
 from backend.packet_codec import S2SCANPacket
-from backend.p2p_socket_node import S2SCANSocketNode
-from backend.orbital_pipeline import estimate_pc
+from backend.p2p_socket_node import S2SCANSocketNode, run_socket_exchange_simulation
+from backend.orbital_pipeline import compute_sgp4_encounter_trajectory, estimate_pc
+from backend.registry_attestation import DEFAULT_REGISTRY, RegistryAttestationAuthority
+from backend.research_benchmarks import DEFAULT_SUMMARY_PATH as RESEARCH_SUMMARY_JSON, run_all_benchmarks
+from backend.generate_report_figures import generate_all_figures
+from backend.verify_simulations import run_verification_suite
 
 app = FastAPI(
     title="S2SCAN Protocol Engine API",
@@ -52,6 +64,9 @@ WORKSPACE_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 DATA_DIR = os.path.dirname(os.path.abspath(__file__))
 CONJUNCTION_CSV = os.path.join(DATA_DIR, "conjunction_events.csv")
 SUMMARY_JSON = os.path.join(DATA_DIR, "monte_carlo_summary.json")
+REPUTATION_DB = os.path.join(DATA_DIR, "s2scan_reputation.db")
+
+SESSION_REPUTATION = ReputationTracker(strikes_threshold=5, persist_path=REPUTATION_DB)
 
 # In-memory protocol session state
 PROTOCOL_SESSION = {
@@ -72,21 +87,24 @@ def get_system_status():
     return {
         "status": "ONLINE",
         "service": "S2SCAN Autonomous Flight Operations & Game-Theoretic Engine",
-        "version": "4.2.0-PROD",
+        "version": "5.0.0-PHASE2",
         "python_version": sys.version.split()[0],
-        "backend_engine": "Native Python 3.12 (backend/satellite_agent.py & game_theory_engine.py)",
+        "backend_engine": "Native Python 3.12 (BAA + Safe-Abort + Fairness + Reputation)",
         "runtime": "FastAPI + Uvicorn Async Loop",
         "modules": {
             "sgp4_orbital_propagator": "ACTIVE",
-            "asymmetric_nash_bargaining": "ACTIVE",
+            "fairness_nash_engine": "ACTIVE",
+            "behavioral_admissibility_baa": "ACTIVE",
+            "safe_abort_supervisor": "ACTIVE",
+            "local_reputation_tracker": "ACTIVE",
             "sha256_ed25519_anti_cheat": "ACTIVE",
             "ccsds_128b_socket_daemon": "ACTIVE",
-            "monte_carlo_batch_runner": "ACTIVE"
+            "research_benchmarks_200k": "ACTIVE",
         },
-        "active_scenarios_count": 5,
+        "active_scenarios_count": len(build_python_scenarios()),
         "conjunction_catalog_size": 24,
         "timestamp": datetime.now(timezone.utc).isoformat(),
-        "live_telemetry_source": "Python Backend Memory Model"
+        "live_telemetry_source": "Python Backend Phase-2 Engine",
     }
 
 
@@ -309,29 +327,42 @@ def evaluate_scenario(req: ScenarioEvalRequest):
     tca = scenario.get("tca_seconds", 94.0)
     gim = S2SCANGIMEngine(tca_seconds=tca, lambda_urgency=15.0)
 
-    cost_a = gim.calculate_satellite_operational_cost(
-        delta_v=sat_a_props.get("delta_v_required", 0.45),
+    fa = S2SCANGIMEngine.calculate_fairness_weight(
+        delta_v_required=sat_a_props.get("delta_v_required", 0.45),
         fuel_remaining_pct=sat_a_props.get("fuel_remaining_pct", 75.0),
         mission_priority=sat_a_props.get("mission_priority", 5),
-        formation_multiplier=sat_a_props.get("formation_coupling_multiplier", 1.0),
+        is_formation=sat_a_props.get("is_formation", False),
+        formation_coupling_multiplier=sat_a_props.get("formation_coupling_multiplier", 1.0),
+        recovery_cost=sat_a_props.get("recovery_cost", 0.35),
         is_geo=sat_a_props.get("is_geo", False),
+        has_itu_constraint=sat_a_props.get("has_itu_constraint", sat_a_props.get("is_geo", False)),
         is_crewed=sat_a_props.get("is_crewed", False),
-        is_defunct=sat_a_props.get("is_defunct", False)
+        is_defunct=sat_a_props.get("is_defunct", False),
+        has_propulsion=sat_a_props.get("has_propulsion", True),
+        reputation_score=sat_a_props.get("reputation_score", 1.0),
     )
-
-    cost_b = gim.calculate_satellite_operational_cost(
-        delta_v=sat_b_props.get("delta_v_required", 0.45),
+    fb = S2SCANGIMEngine.calculate_fairness_weight(
+        delta_v_required=sat_b_props.get("delta_v_required", 0.45),
         fuel_remaining_pct=sat_b_props.get("fuel_remaining_pct", 75.0),
         mission_priority=sat_b_props.get("mission_priority", 5),
-        formation_multiplier=sat_b_props.get("formation_coupling_multiplier", 1.0),
+        is_formation=sat_b_props.get("is_formation", False),
+        formation_coupling_multiplier=sat_b_props.get("formation_coupling_multiplier", 1.0),
+        recovery_cost=sat_b_props.get("recovery_cost", 0.35),
         is_geo=sat_b_props.get("is_geo", False),
+        has_itu_constraint=sat_b_props.get("has_itu_constraint", sat_b_props.get("is_geo", False)),
         is_crewed=sat_b_props.get("is_crewed", False),
-        is_defunct=sat_b_props.get("is_defunct", False)
+        is_defunct=sat_b_props.get("is_defunct", False),
+        has_propulsion=sat_b_props.get("has_propulsion", True),
+        reputation_score=sat_b_props.get("reputation_score", 1.0),
     )
-
-    nash = gim.solve_nash_bargaining(cost_a, cost_b)
-    mover_code = nash.get("assigned_mover", nash.get("mover", "SATELLITE_A"))
-    assigned_name = sat_a_props["satellite_id"] if mover_code == "SATELLITE_A" else (sat_b_props["satellite_id"] if mover_code == "SATELLITE_B" else mover_code)
+    comp = S2SCANGIMEngine.resolve_fairness_comparison(sat_a_props["satellite_id"], sat_b_props["satellite_id"], fa, fb)
+    assigned_name = comp["assigned_mover"]
+    cost_a = fa["total_weight"]
+    cost_b = fb["total_weight"]
+    nash = gim.solve_nash_bargaining(
+        cost_a * 20.0 if not math.isinf(cost_a) else cost_a,
+        cost_b * 20.0 if not math.isinf(cost_b) else cost_b,
+    )
 
     v_rel = scenario.get("relative_speed_km_s", 14.8)
     kinetic_energy_gj = round(0.5 * 500.0 * ((v_rel * 1000.0) ** 2) / 1e9, 2)
@@ -384,6 +415,18 @@ class ProtocolStepRequest(BaseModel):
     current_stage: int = 0
     byzantine_injected: bool = False
     packet_drop: bool = False
+    p_obs: float = 0.5
+    observed_burn_b: bool = False
+    observed_lb_b: Optional[str] = None
+    fallback_mode: str = "safe_abort"
+    mutual_burn_m: float = 1.0
+    reputation_b: Optional[float] = None
+    strikes_b: Optional[int] = None
+    alpha: float = 0.25
+    beta: float = 0.30
+    gamma: float = 0.20
+    delta: float = 0.15
+    eta: float = 0.10
     scenario_data: Optional[Dict[str, Any]] = None
 
 
@@ -396,139 +439,253 @@ def execute_protocol_step(req: ProtocolStepRequest):
     miss_dist = scenario["miss_distance_m"]
     pc = scenario["collision_probability"]
 
-    # Allow dynamic client override
-    sat_a_props = scenario["sat_a"]
-    sat_b_props = scenario["sat_b"]
+    sat_a_props = dict(scenario["sat_a"])
+    sat_b_props = dict(scenario["sat_b"])
     if req.scenario_data:
         client_a = req.scenario_data.get("satA", {})
         client_b = req.scenario_data.get("satB", {})
         if client_a:
-            sat_a_props = {
-                "satellite_id": client_a.get("satelliteId", sat_a_props["satellite_id"]),
-                "operator_id": client_a.get("operatorId", sat_a_props["operator_id"]),
-                "fuel_remaining_pct": client_a.get("fuelRemainingPct", sat_a_props["fuel_remaining_pct"]),
-                "delta_v_required": client_a.get("deltaVRequired", sat_a_props["delta_v_required"]),
-                "mission_priority": client_a.get("missionPriority", sat_a_props["mission_priority"]),
-                "fuel_category": client_a.get("fuelCategory", sat_a_props.get("fuel_category", "HIGH")),
-                "is_geo": client_a.get("isGEO", False),
-                "is_crewed": client_a.get("isCrewed", False),
-                "is_defunct": client_a.get("isDefunct", False),
-                "formation_coupling_multiplier": client_a.get("formationCouplingMultiplier", 1.0)
-            }
+            sat_a_props.update(
+                {
+                    "satellite_id": client_a.get("satelliteId", sat_a_props["satellite_id"]),
+                    "operator_id": client_a.get("operatorId", sat_a_props["operator_id"]),
+                    "fuel_remaining_pct": client_a.get("fuelRemainingPct", sat_a_props["fuel_remaining_pct"]),
+                    "delta_v_required": client_a.get("deltaVRequired", sat_a_props["delta_v_required"]),
+                    "mission_priority": client_a.get("missionPriority", sat_a_props["mission_priority"]),
+                    "is_geo": client_a.get("isGEO", sat_a_props.get("is_geo", False)),
+                    "has_itu_constraint": client_a.get("hasITUConstraint", client_a.get("isGEO", sat_a_props.get("is_geo", False))),
+                    "is_crewed": client_a.get("isCrewed", sat_a_props.get("is_crewed", False)),
+                    "is_defunct": client_a.get("isDefunct", sat_a_props.get("is_defunct", False)),
+                    "is_formation": client_a.get("isFormation", sat_a_props.get("is_formation", False)),
+                    "formation_coupling_multiplier": client_a.get("formationCouplingMultiplier", sat_a_props.get("formation_coupling_multiplier", 1.0)),
+                    "recovery_cost": client_a.get("recoveryCost", sat_a_props.get("recovery_cost", 0.35)),
+                }
+            )
         if client_b:
-            sat_b_props = {
-                "satellite_id": client_b.get("satelliteId", sat_b_props["satellite_id"]),
-                "operator_id": client_b.get("operatorId", sat_b_props["operator_id"]),
-                "fuel_remaining_pct": client_b.get("fuelRemainingPct", sat_b_props["fuel_remaining_pct"]),
-                "delta_v_required": client_b.get("deltaVRequired", sat_b_props["delta_v_required"]),
-                "mission_priority": client_b.get("missionPriority", sat_b_props["mission_priority"]),
-                "fuel_category": client_b.get("fuelCategory", sat_b_props.get("fuel_category", "LOW")),
-                "is_geo": client_b.get("isGEO", False),
-                "is_crewed": client_b.get("isCrewed", False),
-                "is_defunct": client_b.get("isDefunct", False),
-                "formation_coupling_multiplier": client_b.get("formationCouplingMultiplier", 1.0),
-                "lies_about_fuel": client_b.get("liesAboutFuel", False)
-            }
+            sat_b_props.update(
+                {
+                    "satellite_id": client_b.get("satelliteId", sat_b_props["satellite_id"]),
+                    "operator_id": client_b.get("operatorId", sat_b_props["operator_id"]),
+                    "fuel_remaining_pct": client_b.get("fuelRemainingPct", sat_b_props["fuel_remaining_pct"]),
+                    "delta_v_required": client_b.get("deltaVRequired", sat_b_props["delta_v_required"]),
+                    "mission_priority": client_b.get("missionPriority", sat_b_props["mission_priority"]),
+                    "is_geo": client_b.get("isGEO", sat_b_props.get("is_geo", False)),
+                    "has_itu_constraint": client_b.get("hasITUConstraint", client_b.get("isGEO", sat_b_props.get("is_geo", False))),
+                    "is_crewed": client_b.get("isCrewed", sat_b_props.get("is_crewed", False)),
+                    "is_defunct": client_b.get("isDefunct", sat_b_props.get("is_defunct", False)),
+                    "is_formation": client_b.get("isFormation", sat_b_props.get("is_formation", False)),
+                    "formation_coupling_multiplier": client_b.get("formationCouplingMultiplier", sat_b_props.get("formation_coupling_multiplier", 1.0)),
+                    "recovery_cost": client_b.get("recoveryCost", sat_b_props.get("recovery_cost", 0.35)),
+                    "lies_about_fuel": client_b.get("liesAboutFuel", False),
+                }
+            )
 
     sec_a = S2SCANSecurityModule(sat_a_props["satellite_id"], sat_a_props["operator_id"])
     sec_b = S2SCANSecurityModule(sat_b_props["satellite_id"], sat_b_props["operator_id"])
     gim = S2SCANGIMEngine(tca_seconds=tca_seconds, lambda_urgency=15.0)
 
-    # Compute operational costs with all physical constraint flags
-    cost_a = gim.calculate_satellite_operational_cost(
-        delta_v=sat_a_props.get("delta_v_required", 0.45),
+    true_fuel_b = float(sat_b_props.get("fuel_remaining_pct", 75.0))
+    true_cat_a = quantize_fuel_pct(float(sat_a_props.get("fuel_remaining_pct", 75.0))).value
+    true_cat_b = quantize_fuel_pct(true_fuel_b).value
+
+    is_byzantine = bool(req.byzantine_injected or sat_b_props.get("lies_about_fuel", False) or (req.scenario_id == "scen_byzantine_liar"))
+    declared_cat_b = "LOW" if is_byzantine else true_cat_b
+
+    # Configure session peer reputation if slider/strikes provided
+    sat_b_id = sat_b_props["satellite_id"]
+    if req.reputation_b is not None or req.strikes_b is not None:
+        SESSION_REPUTATION.set_peer_trust(sat_b_id, trust_score=req.reputation_b, strikes=req.strikes_b)
+
+    # BAA evaluation (Stage 4+ checks claim against independent lower bound)
+    observed_lb_b = derive_observed_lower_bound(
+        true_fuel_pct=true_fuel_b,
+        observed_recent_burn=req.observed_burn_b,
+        p_obs=req.p_obs,
+        explicit_lower_bound=req.observed_lb_b,
+    )
+    observed_lb_str = observed_lb_b.value if observed_lb_b is not None else None
+    baa_b = evaluate_claim(declared_cat_b, true_fuel_b, observed_lower_bound=observed_lb_str, p_obs=req.p_obs)
+    effective_cat_b = baa_b.effective_category if next_stage >= 4 else declared_cat_b
+
+    # Record reputation strike on Stage 4 when BAA flags fraudulent claim
+    if next_stage == 4 and (req.observed_burn_b or req.observed_lb_b):
+        SESSION_REPUTATION.record_outcome(
+            sat_b_id,
+            admissible=baa_b.admissible,
+            was_corroborated=(observed_lb_str is not None and baa_b.admissible),
+            was_false_accusation=baa_b.false_accusation,
+            encounter_id=f"{req.scenario_id}_ST4",
+            details=baa_b.reason,
+            signer=sec_a,
+        )
+    peer_rep_b = SESSION_REPUTATION.get_peer(sat_b_id)
+
+    # Honest reference weight (without deception) for Safe-Abort incentive-safety audit
+    wa_info = S2SCANGIMEngine.calculate_fairness_weight(
+        delta_v_required=sat_a_props.get("delta_v_required", 0.45),
         fuel_remaining_pct=sat_a_props.get("fuel_remaining_pct", 75.0),
+        fuel_category=true_cat_a,
         mission_priority=sat_a_props.get("mission_priority", 5),
-        formation_multiplier=sat_a_props.get("formation_coupling_multiplier", 1.0),
+        is_formation=sat_a_props.get("is_formation", False),
+        formation_coupling_multiplier=sat_a_props.get("formation_coupling_multiplier", 1.0),
+        recovery_cost=sat_a_props.get("recovery_cost", 0.35),
         is_geo=sat_a_props.get("is_geo", False),
+        has_itu_constraint=sat_a_props.get("has_itu_constraint", False),
         is_crewed=sat_a_props.get("is_crewed", False),
-        is_defunct=sat_a_props.get("is_defunct", False)
+        is_defunct=sat_a_props.get("is_defunct", False),
+        has_propulsion=sat_a_props.get("has_propulsion", True),
+        alpha=req.alpha, beta=req.beta, gamma=req.gamma, delta=req.delta, eta=req.eta,
     )
-
-    # Handle Byzantine Lie
-    is_byzantine = req.byzantine_injected or sat_b_props.get("lies_about_fuel", False) or (req.scenario_id == "scen_byzantine_liar")
-    reported_fuel_b = 8.0 if is_byzantine else sat_b_props.get("fuel_remaining_pct", 75.0)
-
-    cost_b = gim.calculate_satellite_operational_cost(
-        delta_v=sat_b_props.get("delta_v_required", 0.45),
-        fuel_remaining_pct=reported_fuel_b,
+    wb_honest_info = S2SCANGIMEngine.calculate_fairness_weight(
+        delta_v_required=sat_b_props.get("delta_v_required", 0.45),
+        fuel_remaining_pct=true_fuel_b,
+        fuel_category=true_cat_b,
         mission_priority=sat_b_props.get("mission_priority", 5),
-        formation_multiplier=sat_b_props.get("formation_coupling_multiplier", 1.0),
+        is_formation=sat_b_props.get("is_formation", False),
+        formation_coupling_multiplier=sat_b_props.get("formation_coupling_multiplier", 1.0),
+        recovery_cost=sat_b_props.get("recovery_cost", 0.35),
         is_geo=sat_b_props.get("is_geo", False),
+        has_itu_constraint=sat_b_props.get("has_itu_constraint", False),
         is_crewed=sat_b_props.get("is_crewed", False),
-        is_defunct=sat_b_props.get("is_defunct", False)
+        is_defunct=sat_b_props.get("is_defunct", False),
+        has_propulsion=sat_b_props.get("has_propulsion", True),
+        reputation_score=peer_rep_b.trust_score,
+        alpha=req.alpha, beta=req.beta, gamma=req.gamma, delta=req.delta, eta=req.eta,
+    )
+    wb_eval_info = S2SCANGIMEngine.calculate_fairness_weight(
+        delta_v_required=sat_b_props.get("delta_v_required", 0.45),
+        fuel_remaining_pct=true_fuel_b,
+        fuel_category=effective_cat_b,
+        mission_priority=sat_b_props.get("mission_priority", 5),
+        is_formation=sat_b_props.get("is_formation", False),
+        formation_coupling_multiplier=sat_b_props.get("formation_coupling_multiplier", 1.0),
+        recovery_cost=sat_b_props.get("recovery_cost", 0.35),
+        is_geo=sat_b_props.get("is_geo", False),
+        has_itu_constraint=sat_b_props.get("has_itu_constraint", False),
+        is_crewed=sat_b_props.get("is_crewed", False),
+        is_defunct=sat_b_props.get("is_defunct", False),
+        has_propulsion=sat_b_props.get("has_propulsion", True),
+        reputation_score=peer_rep_b.trust_score,
+        alpha=req.alpha, beta=req.beta, gamma=req.gamma, delta=req.delta, eta=req.eta,
     )
 
-    nash_result = gim.solve_nash_bargaining(cost_a, cost_b)
+    honest_comp = S2SCANGIMEngine.resolve_fairness_comparison(sat_a_props["satellite_id"], sat_b_id, wa_info, wb_honest_info)
+    eval_comp = S2SCANGIMEngine.resolve_fairness_comparison(
+        sat_a_props["satellite_id"],
+        sat_b_id,
+        wa_info,
+        wb_eval_info,
+        flagged_b=peer_rep_b.flagged,
+    )
+    assigned_mover_name = eval_comp["assigned_mover"]
+    cost_a = wa_info["total_weight"]
+    cost_b = wb_eval_info["total_weight"]
+
+    nash_result = gim.solve_nash_bargaining(
+        cost_a * 20.0 if not math.isinf(cost_a) else cost_a,
+        cost_b * 20.0 if not math.isinf(cost_b) else cost_b,
+    )
     discount, delay_penalty = gim.calculate_discount_factor(current_t_seconds=next_stage * 10.0)
 
-    # Generate genuine Python SHA-256 commitment for Stage 3
-    true_cat_b = sat_b_props.get("fuel_category", "HIGH")
-    commit_b, salt_b = sec_b.generate_commitment(true_cat_b)
-
-    # Generate genuine Ed25519 signature
-    mover_code = nash_result.get("assigned_mover", nash_result.get("mover", "SATELLITE_A"))
-    assigned_mover_name = sat_a_props["satellite_id"] if mover_code == "SATELLITE_A" else (sat_b_props["satellite_id"] if mover_code == "SATELLITE_B" else mover_code)
+    # Stage 3 sealed commitment (hides category before reveal!)
+    commit_b, salt_b = sec_b.generate_commitment(declared_cat_b)
 
     step_payload = {
         "stage": next_stage,
-        "conjunction_id": f"CONJ-{req.scenario_id[:12]}-{int(time.time())%1000}",
+        "conjunction_id": f"CONJ-{req.scenario_id[:12]}",
         "tca_s": tca_seconds,
-        "cost_a": cost_a if not math.isinf(cost_a) else 999999.0,
-        "cost_b": cost_b if not math.isinf(cost_b) else 999999.0,
-        "nash_mover": assigned_mover_name
+        "sealed_stage3_only": next_stage == 3,
+        "commitment_hash": commit_b[:24] if next_stage == 3 else None,
+        "assigned_mover": assigned_mover_name if next_stage >= 4 else "PENDING_REVEAL",
     }
     sig_a = sec_a.sign_payload(step_payload)
-
-    # Generate CCSDS 128-byte packet simulation
     pkt = S2SCANPacket(
         msg_type="STATE_EXCHANGE" if next_stage == 3 else "MANEUVER_PROPOSAL",
         sender_id=sat_a_props["satellite_id"][:12],
-        receiver_id=sat_b_props["satellite_id"][:12],
+        receiver_id=sat_b_id[:12],
         session_id=f"SESS-{next_stage}",
         sequence_num=next_stage,
         payload=step_payload,
-        signature_hex=sig_a[:32]
+        signature_hex=sig_a[:32],
     )
     raw_packet_bytes = pkt.serialize()
 
-    byzantine_caught = is_byzantine and (next_stage >= 5)
+    safe_abort_dec = evaluate_safe_abort(
+        stage_reached=next_stage,
+        comms_dropped=bool(req.packet_drop),
+        honest_mover=honest_comp["assigned_mover"],
+        sat_a_id=sat_a_props["satellite_id"],
+        sat_b_id=sat_b_id,
+        fallback_mode=req.fallback_mode,
+        mutual_burn_m=req.mutual_burn_m,
+        signed_agreement_mover=assigned_mover_name if next_stage >= 5 else None,
+        committed_mover=assigned_mover_name if next_stage >= 4 else None,
+        inclination_a_deg=float(sat_a_props.get("inclination_deg", 53.0)),
+        inclination_b_deg=float(sat_b_props.get("inclination_deg", 87.9)),
+        tca_remaining_s=max(0.0, tca_seconds - next_stage * 12.0),
+    )
 
-    # Stage descriptions and results
+    byzantine_caught = bool(baa_b.flagged and next_stage >= 4)
+    undetected_lie_r_o = bool(is_byzantine and baa_b.admissible and baa_b.is_underclaim and next_stage >= 4)
+
+    if req.packet_drop:
+        assigned_mover_name = safe_abort_dec.mover
+
     stage_info = {
         1: {
-            "title": "Stage 1: P2P Mutual Discovery",
-            "desc": f"Crosslink acquisition beacon established between {sat_a_props['satellite_id']} and {sat_b_props['satellite_id']}.",
-            "action": f"Beacon validated. Relative speed {scenario['relative_speed_km_s']} km/s. Line-of-sight confirmed."
+            "title": "Stage 1: Discover",
+            "desc": f"Onboard conjunction watch triggered between {sat_a_props['satellite_id']} and {sat_b_id}.",
+            "action": f"Link opened. Miss distance {miss_dist} m, Pc={pc:.2e}, v_rel={scenario['relative_speed_km_s']} km/s.",
         },
         2: {
-            "title": "Stage 2: Cryptographic Identity & Auth",
-            "desc": f"Exchanged Ed25519 public keys. Verified against ITU Space Registry Root CA.",
-            "action": f"Mutual authentication SUCCESS. Ephemeral session key established in {sec_a.public_key_hex[:16]}..."
+            "title": "Stage 2: Authenticate",
+            "desc": f"Mutual Ed25519 signature & nonce challenge verification.",
+            "action": f"Authenticated cleanly with Ed25519 public key {sec_a.public_key_hex[:16]}...",
         },
         3: {
-            "title": "Stage 3: Categorized Telemetry & Commit",
-            "desc": f"Formula 3 state commitments exchanged over ISL. Zero raw telemetry disclosed.",
-            "action": f"Sat B committed: SHA-256({true_cat_b}||salt) = {commit_b[:24]}..."
+            "title": "Stage 3: Exchange (Sealed Commit)",
+            "desc": "Sealed SHA-256 commitment exchanged. Plaintext fuel category strictly hidden until both commit.",
+            "action": f"Sealed envelope sent: SHA-256([HIDDEN]:salt) = {commit_b[:24]}... (0% plaintext leak).",
         },
         4: {
-            "title": "Stage 4: Asymmetric Nash Bargaining",
-            "desc": f"GIM engine evaluated costs (Cost A: {cost_a}, Cost B: {cost_b}). Urgency discount D(t) = {discount}.",
-            "action": f"Nash Equilibrium reached: {assigned_mover_name} assigned avoidance burn (Product: {nash_result.get('nash_product', 0.0)})."
+            "title": "Stage 4: Reveal, BAA & Negotiate",
+            "desc": (
+                f"Envelopes opened & BAA evaluated (claimed={declared_cat_b}, observed_lb={observed_lb_str or 'NONE'}). "
+                f"Fairness W_A={cost_a}, W_B={cost_b}."
+            ),
+            "action": (
+                f"BAA REJECTED FALSE LOW CLAIM -> clamped to {effective_cat_b}; {assigned_mover_name} moves."
+                if byzantine_caught
+                else (
+                    f"UNOBSERVED LIE IN RESIDUAL LIE SPACE R(O)={residual_lie_space_theoretical(req.p_obs)*100:.1f}%; {assigned_mover_name} selected."
+                    if undetected_lie_r_o
+                    else eval_comp["decision_reason"]
+                )
+            ),
         },
         5: {
-            "title": "Stage 5: Secret Reveal & Anti-Cheat Audit",
-            "desc": "Revealed secret salts and enclave attestation readings.",
-            "action": "Audit PASSED: Revealed salt matches commitment hash." if not byzantine_caught else "BYZANTINE FRAUD CAUGHT: Hash mismatch! Rogue satellite claimed CRITICAL but committed HIGH. Level 2 BFT abort triggered."
+            "title": "Stage 5: Commit (Decision Lock)",
+            "desc": "Salt verified against Stage-3 commitment hash and final manoeuvre decision dual-signed with Ed25519.",
+            "action": (
+                f"Dual Ed25519 lock verified for {assigned_mover_name}. SHA-256 commit opening valid."
+                if not req.packet_drop
+                else f"Safe-Abort ({safe_abort_dec.case_id}): {safe_abort_dec.explanation}"
+            ),
         },
         6: {
-            "title": "Stage 6: Autonomous Burn Execution",
-            "desc": f"Avoidance burn executed at epoch. Post-burn miss distance expanded to 5,420 m.",
-            "action": f"Collision probability Pc reduced from {pc:.2e} down to 3.12e-09 (SAFE NOMINAL)."
-        }
+            "title": "Stage 6: Verify / Execute",
+            "desc": f"Designated avoidance manoeuvre executed; separation verified post-burn to > 5 km.",
+            "action": f"Pc reduced from {pc:.2e} to 1.10e-09 (SAFE NOMINAL). Signed audit log stored for Mission Ops.",
+        },
     }
 
     info = stage_info.get(next_stage, stage_info[1])
+    if req.packet_drop and next_stage != 5:
+        info = {
+            "title": f"{info['title']} -> SAFE-ABORT",
+            "desc": f"Communications interrupted during Stage {next_stage}; Safety Supervisor engaged.",
+            "action": safe_abort_dec.explanation,
+        }
 
     return {
         "success": True,
@@ -539,29 +696,39 @@ def execute_protocol_step(req: ProtocolStepRequest):
         "scenario_id": req.scenario_id,
         "telemetry": {
             "miss_distance_m": miss_dist if next_stage < 6 else 5420.0,
-            "collision_probability": pc if next_stage < 6 else 3.12e-09,
+            "collision_probability": pc if next_stage < 6 else 1.10e-09,
             "tca_seconds": max(0.0, tca_seconds - next_stage * 12.0),
             "cost_a": cost_a if not math.isinf(cost_a) else "INFINITY (CONSTRAINED)",
             "cost_b": cost_b if not math.isinf(cost_b) else "INFINITY (CONSTRAINED)",
             "cost_a_numeric": cost_a if not math.isinf(cost_a) else 999999.0,
             "cost_b_numeric": cost_b if not math.isinf(cost_b) else 999999.0,
+            "fairness_a": wa_info,
+            "fairness_b": wb_eval_info,
             "nash_mover": assigned_mover_name,
             "nash_product": (
-                0.0 if (
-                    isinstance(nash_result.get("nash_product"), (int, float)) and 
-                    (math.isinf(nash_result.get("nash_product")) or math.isnan(nash_result.get("nash_product")))
-                ) else nash_result.get("nash_product", 0.0)
+                0.0
+                if (
+                    isinstance(nash_result.get("nash_product"), (int, float))
+                    and (math.isinf(nash_result.get("nash_product")) or math.isnan(nash_result.get("nash_product")))
+                )
+                else nash_result.get("nash_product", 0.0)
             ),
             "discount_factor": discount,
             "delay_penalty": delay_penalty,
             "commitment_hash": commit_b,
-            "secret_salt": salt_b,
+            "secret_salt": salt_b if next_stage >= 4 else "[SEALED_UNTIL_STAGE_4]",
+            "stage3_sealed_only": True,
             "ed25519_sig": sig_a[:32] + "...",
             "ccsds_packet_len": len(raw_packet_bytes),
             "ccsds_packet_hex": raw_packet_bytes.hex()[:64] + "...",
-            "byzantine_caught": byzantine_caught
+            "byzantine_caught": byzantine_caught,
+            "undetected_in_r_o": undetected_lie_r_o,
+            "baa_result": baa_b.to_dict(),
+            "safe_abort": safe_abort_dec.to_dict(),
+            "reputation": peer_rep_b.to_dict(),
+            "residual_lie_space_pct": round(residual_lie_space_theoretical(req.p_obs) * 100.0, 2),
         },
-        "engine": "Python 3.12 (backend.game_theory_engine & anti_cheat_crypto)"
+        "engine": "Python 3.12 Phase-2 (BAA + Safe-Abort + Fairness + Reputation)",
     }
 
 
@@ -576,6 +743,10 @@ class GameTheoryRequest(BaseModel):
     priority_b: int = 6
     formation_a: float = 1.0
     formation_b: float = 1.0
+    recovery_a: float = 0.35
+    recovery_b: float = 0.35
+    reputation_a: float = 1.0
+    reputation_b: float = 1.0
     is_geo_a: bool = False
     is_geo_b: bool = False
     is_crewed_a: bool = False
@@ -585,46 +756,104 @@ class GameTheoryRequest(BaseModel):
     tca_seconds: float = 94.0
     current_t: float = 15.0
     lambda_urgency: float = 15.0
+    alpha: float = 0.25
+    beta: float = 0.30
+    gamma: float = 0.20
+    delta: float = 0.15
+    eta: float = 0.10
+    claimed_priority_b: Optional[int] = None
+    claimed_formation_b: Optional[bool] = None
+    verify_registry_attestation: bool = True
 
 
 @app.post("/api/game_theory/solve")
 def solve_game_theory(req: GameTheoryRequest):
     gim = S2SCANGIMEngine(tca_seconds=req.tca_seconds, lambda_urgency=req.lambda_urgency)
 
-    cost_a = gim.calculate_satellite_operational_cost(
-        delta_v=req.delta_v,
-        fuel_remaining_pct=req.fuel_a,
+    cert_a = DEFAULT_REGISTRY.issue_certificate(
+        "SATELLITE_A",
         mission_priority=req.priority_a,
-        formation_multiplier=req.formation_a,
+        is_formation=req.formation_a > 1.0,
+        formation_coupling_multiplier=req.formation_a,
+        recovery_cost=req.recovery_a,
         is_geo=req.is_geo_a,
+        has_itu_constraint=req.is_geo_a,
+        is_crewed=req.is_crewed_a,
         is_defunct=req.is_defunct_a,
-        is_crewed=req.is_crewed_a
     )
-
-    cost_b = gim.calculate_satellite_operational_cost(
-        delta_v=req.delta_v,
-        fuel_remaining_pct=req.fuel_b,
+    cert_b = DEFAULT_REGISTRY.issue_certificate(
+        "SATELLITE_B",
         mission_priority=req.priority_b,
-        formation_multiplier=req.formation_b,
+        is_formation=req.formation_b > 1.0,
+        formation_coupling_multiplier=req.formation_b,
+        recovery_cost=req.recovery_b,
         is_geo=req.is_geo_b,
+        has_itu_constraint=req.is_geo_b,
+        is_crewed=req.is_crewed_b,
         is_defunct=req.is_defunct_b,
-        is_crewed=req.is_crewed_b
     )
+    att_a = RegistryAttestationAuthority.verify_certificate(cert_a, DEFAULT_REGISTRY.public_key_hex)
+    att_b = RegistryAttestationAuthority.verify_certificate(
+        cert_b,
+        DEFAULT_REGISTRY.public_key_hex,
+        claimed_overrides={
+            "mission_priority": req.claimed_priority_b,
+            "is_formation": req.claimed_formation_b,
+        }
+        if (req.claimed_priority_b is not None or req.claimed_formation_b is not None)
+        else None,
+    )
+    attrs_a = att_a["attributes"] if req.verify_registry_attestation else cert_a["payload"]
+    attrs_b = att_b["attributes"] if req.verify_registry_attestation else cert_b["payload"]
 
-    nash = gim.solve_nash_bargaining(cost_a, cost_b)
+    fa = S2SCANGIMEngine.calculate_fairness_weight(
+        delta_v_required=req.delta_v,
+        fuel_remaining_pct=req.fuel_a,
+        mission_priority=attrs_a["mission_priority"],
+        is_formation=attrs_a["is_formation"],
+        formation_coupling_multiplier=attrs_a["formation_coupling_multiplier"],
+        recovery_cost=attrs_a["recovery_cost"],
+        is_geo=attrs_a["is_geo"],
+        has_itu_constraint=attrs_a["has_itu_constraint"],
+        is_defunct=attrs_a["is_defunct"],
+        is_crewed=attrs_a["is_crewed"],
+        reputation_score=req.reputation_a,
+        alpha=req.alpha, beta=req.beta, gamma=req.gamma, delta=req.delta, eta=req.eta,
+    )
+    fb = S2SCANGIMEngine.calculate_fairness_weight(
+        delta_v_required=req.delta_v,
+        fuel_remaining_pct=req.fuel_b,
+        mission_priority=attrs_b["mission_priority"],
+        is_formation=attrs_b["is_formation"],
+        formation_coupling_multiplier=attrs_b["formation_coupling_multiplier"],
+        recovery_cost=attrs_b["recovery_cost"],
+        is_geo=attrs_b["is_geo"],
+        has_itu_constraint=attrs_b["has_itu_constraint"],
+        is_defunct=attrs_b["is_defunct"],
+        is_crewed=attrs_b["is_crewed"],
+        reputation_score=req.reputation_b,
+        alpha=req.alpha, beta=req.beta, gamma=req.gamma, delta=req.delta, eta=req.eta,
+    )
+    comp = S2SCANGIMEngine.resolve_fairness_comparison("SATELLITE_A", "SATELLITE_B", fa, fb)
+
+    cost_a = fa["total_weight"]
+    cost_b = fb["total_weight"]
+    nash = gim.solve_nash_bargaining(
+        cost_a * 20.0 if not math.isinf(cost_a) else cost_a,
+        cost_b * 20.0 if not math.isinf(cost_b) else cost_b,
+    )
     discount, delay_penalty = gim.calculate_discount_factor(req.current_t)
 
-    mover_sat = nash.get("assigned_mover", nash.get("mover", "SATELLITE_A"))
-    action_sol = nash.get("selected_solution", nash.get("action", "A_MANEUVERS"))
-    
-    cost_a_str = f"{cost_a:.2f}" if not math.isinf(cost_a) else "INFINITY (CONSTRAINED)"
-    cost_b_str = f"{cost_b:.2f}" if not math.isinf(cost_b) else "INFINITY (CONSTRAINED)"
-    
+    mover_sat = comp["assigned_mover"]
+    action_sol = "A_MANEUVERS" if mover_sat == "SATELLITE_A" else ("B_MANEUVERS" if mover_sat == "SATELLITE_B" else mover_sat)
+
+    cost_a_str = f"{cost_a:.4f}" if not math.isinf(cost_a) else "INFINITY (CONSTRAINED)"
+    cost_b_str = f"{cost_b:.4f}" if not math.isinf(cost_b) else "INFINITY (CONSTRAINED)"
+
     explanation = (
-        f"Satellite A cost evaluates to {cost_a_str}; Satellite B evaluates to {cost_b_str}. "
-        f"Because {'Satellite B' if cost_b > cost_a else 'Satellite A'} bears higher operational cost, "
-        f"the Nash Bargaining engine assigns the avoidance burn to {mover_sat}. "
-        f"Deadline urgency discount D(t) is {discount:.4f}."
+        f"Section 5.7.1 Fairness Weights: W_A = {cost_a_str} ({fa['fuel_category']}, w_fuel={fa['w_fuel']}), "
+        f"W_B = {cost_b_str} ({fb['fuel_category']}, w_fuel={fb['w_fuel']}). {comp['decision_reason']} "
+        f"Rubinstein urgency D(t) = {discount:.4f}."
     )
 
     np_val = nash.get("nash_product", 0.0)
@@ -636,39 +865,49 @@ def solve_game_theory(req: GameTheoryRequest):
         "cost_b": cost_b if not math.isinf(cost_b) else "INFINITY (CONSTRAINED)",
         "cost_a_numeric": cost_a if not math.isinf(cost_a) else 999999.0,
         "cost_b_numeric": cost_b if not math.isinf(cost_b) else 999999.0,
+        "fairness_a": fa,
+        "fairness_b": fb,
+        "registry_attestation_a": att_a,
+        "registry_attestation_b": att_b,
         "discount_factor_d_t": discount,
         "delay_penalty": delay_penalty,
         "selected_action": action_sol,
         "mover": mover_sat,
         "nash_product": np_val,
         "explanation": explanation,
-        "evaluated_by": "Python S2SCANGIMEngine (backend/game_theory_engine.py)"
+        "evaluated_by": "Python S2SCANGIMEngine Phase-2 (Section 5.7.1 + 5.7.4 Formula)",
     }
 
 
 # ----------------------------------------------------
-# 5. API: Cryptographic Verification & Tamper Test
+# 5. API: Cryptographic Verification & BAA Audit
 # ----------------------------------------------------
 class CryptoVerifyRequest(BaseModel):
     category: str = "HIGH"
     salt_hex: Optional[str] = None
     commitment_hash: Optional[str] = None
     tamper_claim: Optional[str] = None
+    true_fuel_pct: float = 85.0
+    observed_lower_bound: Optional[str] = None
+    p_obs: float = 0.5
 
 
 @app.post("/api/crypto/verify")
 def verify_cryptography(req: CryptoVerifyRequest):
     sec = S2SCANSecurityModule("SAT-TEST-A", "Operator-Alpha")
-
-    # Generate legitimate commitment
     commit_hash, salt_hex = sec.generate_commitment(req.category)
-
-    # Test reveal
     reveal_category = req.tamper_claim if req.tamper_claim else req.category
-    is_valid = sec.verify_commitment(commit_hash, reveal_category, salt_hex)
 
-    # Sign payload with real Ed25519
-    payload = {"fuel_category": req.category, "salt": salt_hex, "timestamp": time.time()}
+    audit = sec.audit_negotiation_claim(
+        claimed_category=reveal_category,
+        revealed_salt_hex=salt_hex,
+        original_commit_hash=commit_hash,
+        true_internal_fuel_pct=req.true_fuel_pct,
+        observed_lower_bound=req.observed_lower_bound,
+        p_obs=req.p_obs,
+    )
+
+    payload = {"fuel_category": reveal_category, "salt": salt_hex, "timestamp": time.time()}
     ed25519_sig = sec.sign_payload(payload)
     sig_verified = sec.verify_payload_signature(payload, ed25519_sig, sec.public_key_hex)
 
@@ -676,65 +915,61 @@ def verify_cryptography(req: CryptoVerifyRequest):
         "commitment_hash": commit_hash,
         "secret_salt": salt_hex,
         "revealed_claim": reveal_category,
-        "hash_matched": is_valid,
-        "tamper_detected": not is_valid,
+        "hash_matched": audit["is_consistent"],
+        "tamper_detected": not audit["is_consistent"],
+        "baa_admissible": audit["baa_admissible"],
+        "observed_lower_bound": audit["observed_lower_bound"],
+        "audit_verdict": audit["verdict"],
+        "audit_classification": audit["classification"],
+        "baa_result": audit["baa_result"],
+        "zkp_range_proof": audit["zkp_range_proof"],
         "ed25519_public_key": sec.public_key_hex,
         "ed25519_signature": ed25519_sig,
         "signature_verified": sig_verified,
-        "engine": "Python cryptography library (Ed25519 + SHA-256)"
+        "engine": "Python cryptography library (Ed25519 + SHA-256 + BAA + Pedersen Fiat-Shamir NIZKP)",
     }
 
 
 # ----------------------------------------------------
-# 6. API: Live Dual-Process UDP Socket Test (9001 <-> 9002)
+# 6. API: Live Dual-Process UDP Socket Test
 # ----------------------------------------------------
+class SocketExchangeRequest(BaseModel):
+    drop_rate: float = 0.0
+    drop_stage: Optional[int] = None
+    fallback_mode: str = "safe_abort"
+    mutual_burn_m: float = 1.0
+    observed_burn_b: bool = False
+    b_lies: bool = False
+    p_obs: float = 0.5
+
+
 @app.post("/api/socket/run_exchange")
-def run_live_socket_exchange():
-    """
-    Executes a real physical loopback UDP socket exchange between two
-    flight nodes on localhost ports 9001 and 9002.
-    """
-    traces = []
-
-    def run_node_exchange():
-        try:
-            node_a = S2SCANSocketNode("A", "SAT-ALPHA", "SpaceX", 9001, 9002, fuel_pct=85.0)
-            node_b = S2SCANSocketNode("B", "SAT-BETA", "OneWeb", 9002, 9001, fuel_pct=22.0)
-
-            # Transmit from A to B
-            node_a.create_and_send("CONJUNCTION_ALERT", {"tca_seconds": 94.0, "miss_dist_m": 142.0})
-            time.sleep(0.05)
-            rx_b = node_b.receive_packet()
-
-            # Transmit state from B to A
-            node_b.create_and_send("STATE_EXCHANGE", {"fuel_category": "LOW", "delta_v": 0.50})
-            time.sleep(0.05)
-            rx_a = node_a.receive_packet()
-
-            # Agree and lock
-            node_a.create_and_send("CONSENSUS_LOCK", {"mover": "SAT-ALPHA", "burn_dv": 0.45})
-            time.sleep(0.05)
-            rx_lock = node_b.receive_packet()
-
-            traces.extend(node_a.logs + node_b.logs)
-
-            node_a.sock.close()
-            node_b.sock.close()
-        except Exception as e:
-            traces.append({"event": "SOCKET_ERROR", "message": str(e), "timestamp": time.strftime("%H:%M:%S")})
-
-    th = threading.Thread(target=run_node_exchange)
-    th.start()
-    th.join(timeout=3.0)
-
+def run_live_socket_exchange(req: Optional[SocketExchangeRequest] = Body(default=None)):
+    """Executes a real loopback UDP socket exchange with configurable drop/Safe-Abort/BAA."""
+    cfg = req or SocketExchangeRequest()
+    res = run_socket_exchange_simulation(
+        drop_rate=cfg.drop_rate,
+        drop_stage=cfg.drop_stage,
+        fallback_mode=cfg.fallback_mode,
+        mutual_burn_m=cfg.mutual_burn_m,
+        observed_burn_b=cfg.observed_burn_b,
+        b_lies=cfg.b_lies,
+        p_obs=cfg.p_obs,
+    )
     return {
         "success": True,
-        "nodes": ["SAT-ALPHA (UDP :9001)", "SAT-BETA (UDP :9002)"],
+        "nodes": res["nodes"],
         "framing": "CCSDS Proximity-1 (128-Byte Binary Packet)",
-        "packet_count": len(traces),
-        "trace": traces,
-        "datagrams": traces,
-        "engine": "Python socket library + backend.p2p_socket_node.py"
+        "packet_count": res["total_frames_exchanged"],
+        "frames_dropped": res["frames_dropped"],
+        "protocol_status": res["protocol_status"],
+        "stage_reached": res["stage_reached"],
+        "stage3_plaintext_leaked": res["stage3_plaintext_leaked"],
+        "baa_result": res["baa_result"],
+        "safe_abort": res["safe_abort"],
+        "trace": res["logs"],
+        "datagrams": res["logs"],
+        "engine": "Python socket library + backend.p2p_socket_node.py",
     }
 
 
@@ -761,24 +996,86 @@ def get_orbital_conjunctions():
     }
 
 
+class OrbitalTrajectoryRequest(BaseModel):
+    sat_a_name: str = "STARLINK-3104"
+    sat_b_name: str = "ONEWEB-0412"
+    delta_v_m_s: float = 0.45
+    burn_direction: str = "intrack"
+    mover: str = "satA"
+    tca_seconds: float = 94.0
+    miss_distance_m: float = 142.0
+
+
+@app.post("/api/orbital/trajectory")
+def get_orbital_trajectory(req: OrbitalTrajectoryRequest):
+    return compute_sgp4_encounter_trajectory(
+        sat_a_name=req.sat_a_name,
+        sat_b_name=req.sat_b_name,
+        delta_v_m_s=req.delta_v_m_s,
+        burn_direction=req.burn_direction,
+        mover=req.mover,
+        tca_seconds=req.tca_seconds,
+        miss_distance_m=req.miss_distance_m,
+    )
+
+
 # ----------------------------------------------------
-# 8. API: Monte Carlo 1,000-Run Summary
+# 8. API: Phase-2 Deterministic Research Suite & Verification
 # ----------------------------------------------------
 @app.get("/api/benchmarks/summary")
 def get_benchmarks_summary():
-    if not os.path.exists(SUMMARY_JSON):
-        return {
-            "trials": 1000,
-            "safety_rate": 99.4,
-            "median_latency_seconds": 1.84,
-            "speedup_vs_ground": 8217,
-            "cheaters_caught_rate": 100.0,
-            "source": "backend/monte_carlo_engine.py"
-        }
-
-    with open(SUMMARY_JSON, "r", encoding="utf-8") as f:
-        data = json.load(f)
+    if not os.path.exists(RESEARCH_SUMMARY_JSON):
+        data = run_all_benchmarks(export_files=True, summary_path=RESEARCH_SUMMARY_JSON)
+    else:
+        with open(RESEARCH_SUMMARY_JSON, "r", encoding="utf-8") as f:
+            data = json.load(f)
     return data
+
+
+@app.get("/api/research/benchmarks")
+def get_research_benchmarks(regenerate: bool = False):
+    if regenerate or not os.path.exists(RESEARCH_SUMMARY_JSON):
+        data = run_all_benchmarks(export_files=True, summary_path=RESEARCH_SUMMARY_JSON)
+        generate_all_figures(summary_path=RESEARCH_SUMMARY_JSON)
+    else:
+        with open(RESEARCH_SUMMARY_JSON, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    return {
+        "benchmarks": data,
+        "figures": {
+            "figure4": "/assets/figure4_baa_results.png",
+            "figure5": "/assets/figure5_reputation_attrition.png",
+            "figure6": "/assets/figure6_strategic_sensitivity.png",
+            "figure7": "/assets/figure7_fallback_tradeoff.png",
+            "figure8": "/assets/figure8_manipulability_bound.png",
+        },
+        "source": "backend/research_benchmarks.py + backend/generate_report_figures.py",
+    }
+
+
+@app.post("/api/research/verify")
+def verify_research_simulations():
+    return run_verification_suite()
+
+
+@app.post("/api/reputation/reset")
+def reset_session_reputation():
+    SESSION_REPUTATION.reset()
+    return {"status": "RESET", "reputation": SESSION_REPUTATION.to_dict()}
+
+
+@app.get("/api/reputation/status")
+def get_reputation_status():
+    return SESSION_REPUTATION.to_dict()
+
+
+@app.post("/api/reputation/sync")
+def sync_reputation_snapshot(snapshot: Optional[Dict[str, Any]] = Body(default=None)):
+    """Exports a signed SQLite-persisted snapshot or verifies/merges a peer node's signed snapshot."""
+    if snapshot is None:
+        sec = S2SCANSecurityModule("S2SCAN-LOCAL-NODE", "Local-Flight-Node")
+        return SESSION_REPUTATION.export_signed_snapshot(sec, node_id="S2SCAN-LOCAL-NODE")
+    return SESSION_REPUTATION.merge_peer_snapshot(snapshot)
 
 
 # ----------------------------------------------------

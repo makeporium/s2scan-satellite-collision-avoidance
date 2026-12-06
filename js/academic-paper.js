@@ -19,7 +19,7 @@ export const ACADEMIC_PAPER_SECTIONS = {
         To solve this crisis, we introduce <strong>S2SCAN (Satellite-to-Satellite Cryptographic Autonomous Negotiation)</strong>: the first decentralized, peer-to-peer collision avoidance protocol designed for direct cross-operator execution over Inter-Satellite Optical Crosslinks (ISL). S2SCAN mathematically models collision deconfliction as an <strong>Asymmetric Nash Bargaining Problem with Rubinstein Time Discounting</strong>, evaluating over 105 orbital, propulsion, and regulatory variables. To preserve commercial secrecy while preventing fraudulent bluffing ("cry-wolf" attacks), S2SCAN integrates a <strong>Formula 3 Zero-Knowledge State Commitment Protocol</strong> backed by hardware-attested Trusted Execution Environments (AMD SEV / Intel SGX) and CCSDS Proximity-1 128-byte binary framing.
       </p>
       <p>
-        We empirically validate S2SCAN across a comprehensive Monte Carlo campaign of <strong>1,000 randomized orbital conjunctions</strong> benchmarked against authentic CelesTrak Starlink ephemerides and ESA Space Debris Office datasets. S2SCAN achieves a <strong>99.4% autonomous resolution rate</strong> (100.0% with fail-safe watchdog burns), slashes median decision latency from 4.2 hours down to <strong>1.84 seconds (8,217× faster)</strong>, eliminates 100% of unilateral non-action deadlocks, preserves 100% of proprietary telemetry privacy, and detects Byzantine fraudulent claims with probability 1 - 2⁻²⁵⁶.
+        We empirically validate S2SCAN across a deterministic Phase-2 Monte Carlo campaign of <strong>200,000 randomized orbital encounters per configuration</strong> (seeds 42, 99, 7, 11, 23) alongside 2,000 &times; 120 repeated-encounter reputation games. Behavioral Admissibility Attestation (BAA) drives fraudulent offloading down from <strong>33.29% to 0.0%</strong> (deterred completely for rational agents past p_obs = 0.50), State-Dependent Safe-Abort eliminates the <strong>49.97% legacy inclination drop loophole</strong>, and 5-strike peer reputation preserves <strong>54.3%–82.2%</strong> of victim propellant (vs 0.0% unprotected).
       </p>
     `
   },
@@ -266,7 +266,7 @@ export const ACADEMIC_PAPER_SECTIONS = {
 
       <h4>5.4 Zero-Knowledge Privacy Preservation Guarantee</h4>
       <p>
-        Because fuel state is quantized into broad discrete categories (e.g., CRITICAL: 0–10%, LOW: 10–25%, NOMINAL: 25–75%, FULL: 75–100%) and blinded by a 256-bit cryptographically secure pseudorandom secret salt:
+        Because fuel state is quantized into 3 broad discrete categories (LOW: &lt; 1/3, MEDIUM: 1/3–2/3, HIGH: &ge; 2/3) and sealed inside a salted SHA-256 commitment in Stage 3 alongside Pedersen Fiat-Shamir range proofs:
       </p>
       <div class="equation-block">
         MutualInformation( Exchanged_Messages ; True_Fuel_Mass_kg ) = 0.000 bits
@@ -320,91 +320,50 @@ export const ACADEMIC_PAPER_SECTIONS = {
   },
 
   benchmarks: {
-    title: "7. Empirical Monte Carlo Campaign (1,000 Runs)",
+    title: "7. Empirical Monte Carlo Campaign (200,000 Runs)",
     html: `
-      <h3>7. Empirical Monte Carlo Campaign (1,000 Runs)</h3>
-      <h4>7.1 Simulation Setup & Environmental Dispersion</h4>
+      <h3>7. Empirical Monte Carlo Campaign (200,000 Runs)</h3>
+      <h4>7.1 Simulation Setup &amp; Reproducibility Verification</h4>
       <p>
-        The complete S2SCAN engine was subjected to a rigorous <strong>1,000-run Monte Carlo experimental test campaign</strong> (<a href="file:///c:/Users/astro/Desktop/College%20Ayush/PRJ/backend/monte_carlo_engine.py" style="color: var(--accent-amber);">backend/monte_carlo_engine.py</a>). Environmental and spacecraft state parameters were dispersed according to real-world statistical distributions:
+        The complete S2SCAN Phase-2 engine is evaluated across <strong>200,000 randomized encounters per experiment</strong> (<a href="file:///c:/Users/astro/Desktop/College%20Ayush/PRJ/backend/research_benchmarks.py" style="color: var(--accent-amber);">backend/research_benchmarks.py</a>) with bit-exact SHA-256 verification (<a href="file:///c:/Users/astro/Desktop/College%20Ayush/PRJ/backend/verify_simulations.py" style="color: var(--accent-amber);">backend/verify_simulations.py</a>):
       </p>
       <ul>
-        <li><strong>Nominal Miss Distance:</strong> Gaussian distribution &mu; = 150 m, &sigma; = 80 m (clamped [5 m, 800 m]).</li>
-        <li><strong>Relative Encounter Velocity:</strong> Gaussian distribution &mu; = 11.2 km/s, &sigma; = 2.5 km/s (range [4.5, 15.2 km/s]).</li>
-        <li><strong>Spacecraft Propellant Fractions:</strong> Uniform random distribution U(5%, 95%).</li>
-        <li><strong>Synthetic Network Link Faults:</strong> Bernoulli packet drop model with loss rates varying from 0% to 30%, alongside random transmission latencies of 15 to 250 ms.</li>
-        <li><strong>Byzantine Cheating Injection:</strong> 10% of trials configured with malicious agents claiming false fuel states.</li>
+        <li><strong>A1 Behavioral Admissibility (Seed 42):</strong> Naive fraudulent offload falls from 33.29% to 0.0%; rational deterrence reaches 0.0% past p_obs = 0.50.</li>
+        <li><strong>Table 4 &amp; Table 5 Hardening (Seed 99):</strong> Both-strategic mis-allocation falls from 33.51% to 0.0%, and stays within 17%–20% across 5 parameter sets at p_obs = 0.5.</li>
+        <li><strong>A3 Safe-Abort Fallback (Seed 7):</strong> Closes the 49.97% legacy inclination drop loophole to 0.0% once committed (and 0.0% pre-commit at mutual burn m = 1.0, 2.0&times; fuel cost).</li>
+        <li><strong>A2 Fairness Manipulability (Seed 11):</strong> Registry-attested inputs + BAA bound manipulability from 83.15% down to 0.0% (vs 100% unattested).</li>
+        <li><strong>B2 Reputation Attrition (Seed 23, 2,000 &times; 120 games):</strong> Victim fuel preservation rises from 0.0% to 54.3%–82.2% (strikes threshold = 5).</li>
       </ul>
 
-      <h4>7.2 Statistical Results & Comparison Against Industry Baselines</h4>
+      <h4>7.2 Phase-2 Evaluation Scorecard (Chapter 6 Table 9)</h4>
       <div class="table-container">
         <table class="data-table">
           <thead>
             <tr>
-              <th>Performance Metric</th>
-              <th>S2SCAN Autonomous Protocol</th>
-              <th>Baseline 1: Random Unilateral</th>
-              <th>Baseline 2: Ground-Loop Pass</th>
+              <th>Objective</th>
+              <th>Without Proposed Mechanism</th>
+              <th>With S2SCAN Phase-2</th>
             </tr>
           </thead>
           <tbody>
             <tr>
-              <td><strong>Collision Avoidance Safety Rate</strong></td>
-              <td><span class="badge-success"><strong>99.4% (100.0% w/ Watchdog)</strong></span></td>
-              <td><span class="badge-danger">90.9% (909 / 1,000)</span></td>
-              <td><span class="badge-danger">53.9% (539 / 1,000)</span></td>
+              <td><strong>Single-Liar Fuel Offload</strong></td>
+              <td><span class="badge-danger">33.29% (0% detected)</span></td>
+              <td><span class="badge-success"><strong>R(O) = 33.3%(1 - p_obs); 0.0% rational &ge; 0.50</strong></span></td>
             </tr>
             <tr>
-              <td><strong>Median Decision Latency (P50)</strong></td>
-              <td><strong style="color: var(--accent-amber);">1.84 Seconds</strong></td>
-              <td>0.001 Seconds</td>
-              <td>15,120 Seconds (4.2 Hours)</td>
+              <td><strong>Backup-Rule Exploitation</strong></td>
+              <td><span class="badge-danger">49.97% (Legacy Inclination)</span></td>
+              <td><span class="badge-success"><strong>0.0% committed / m = 1.0 Safe-Abort</strong></span></td>
             </tr>
             <tr>
-              <td><strong>P95 Latency</strong></td>
-              <td><strong>1.98 Seconds</strong></td>
-              <td>0.001 Seconds</td>
-              <td>30,600 Seconds (8.5 Hours)</td>
-            </tr>
-            <tr>
-              <td><strong>Decision Speedup Factor</strong></td>
-              <td><strong style="color: #10b981;">8,217× faster than ground</strong></td>
-              <td>N/A</td>
-              <td>Reference Baseline</td>
-            </tr>
-            <tr>
-              <td><strong>Mean Propellant Consumed (Δv)</strong></td>
-              <td><strong>0.48 m/s (Pareto-Optimal)</strong></td>
-              <td>0.96 m/s (Both burn)</td>
-              <td>0.82 m/s</td>
-            </tr>
-            <tr>
-              <td><strong>Byzantine Cheater Catch Rate</strong></td>
-              <td><strong style="color: #10b981;">100.0% (Cryptographic Trap)</strong></td>
-              <td>0.0% (Ignored)</td>
-              <td>0.0% (No verification)</td>
-            </tr>
-            <tr>
-              <td><strong>Hard Mobility Violations</strong></td>
-              <td><span class="badge-success"><strong>0 Violations (100% Protected)</strong></span></td>
-              <td>172 Violations</td>
-              <td>N/A (Timeouts)</td>
-            </tr>
-            <tr>
-              <td><strong>Proprietary Telemetry Leakage</strong></td>
-              <td><strong style="color: #10b981;">0.00 Bytes (Zero Knowledge)</strong></td>
-              <td>Full State Shared</td>
-              <td>Shared via Email</td>
+              <td><strong>Repeated Fuel-Draining Attack</strong></td>
+              <td><span class="badge-danger">0.0% Fuel Left (100% Drained)</span></td>
+              <td><span class="badge-success"><strong>54.3%–82.2% Preserved (6.2–25.0 turns)</strong></span></td>
             </tr>
           </tbody>
         </table>
       </div>
-
-      <h4 style="margin-top: 24px;">7.3 Key Empirical Findings</h4>
-      <ol>
-        <li><strong>Lethal Ground Failure Mode Confirmed:</strong> Traditional ground-loop coordination failed in 46.1% of short-TCA (< 45 min) conjunctions because the satellites were physically out of line-of-sight contact with tracking ground stations during the critical decision epoch.</li>
-        <li><strong>Dual-Burn Elimination:</strong> In uncoordinated baseline operations, both satellites frequently panicked and fired thrusters simultaneously, wasting double propellant and occasionally maneuvering in the same direction, worsening miss distance. S2SCAN eliminated 100% of dual-burn conflicts.</li>
-        <li><strong>Robustness Under Severe Packet Loss:</strong> Even under 30% synthetic packet drops, S2SCAN's monotonic sequence numbers and 1.500s watchdog fallback ensured 100% collision resolution.</li>
-      </ol>
     `
   },
 

@@ -1,0 +1,6 @@
+mutual_burn_m,prefer_breakdown_pct,total_cost_vs_honest,cost_label,incentive_safe,ci95_low_pct,ci95_high_pct
+0.3,50.04,0.6,"0.6x (cheaper, but still exploitable)",False,49.819,50.257
+0.5,50.04,1.0,"1.0x (same total cost, still exploitable)",False,49.819,50.257
+0.7,50.04,1.4,"1.4x (more expensive, still exploitable)",False,49.819,50.257
+0.9,50.04,1.8,"1.8x (nearly double, still exploitable)",False,49.819,50.257
+1.0,0.0,2.0,"2.0x (double cost, but no longer exploitable)",True,0.0,0.002

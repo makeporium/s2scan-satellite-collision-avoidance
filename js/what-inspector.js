@@ -242,7 +242,7 @@ export class WhatInspectorSystem {
               <p>Cheater is caught red-handed! Reputation ruined, forced into penal burn.</p>
             </div>
           `,
-          softwareTip: 'In Tab 4 (Crypto Inspector), click "Run Byzantine Test in Simulator". You will see how Satellite B attempting to lie about having "CRITICAL" fuel is instantly caught by the cryptographic hash mismatch!'
+          softwareTip: 'In Tab 4 (Crypto Inspector), run the live BAA + SHA-256 Audit to see how a dishonest LOW claim contradicts an independently observed burn while honest claims remain shielded.'
         };
 
       case 'burn_vectors':

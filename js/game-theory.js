@@ -62,9 +62,10 @@ export class S2SCANGameTheory {
     const normDeltaV = Math.min(1.0, (sat.deltaVRequired || 0.5) / 2.0);
     const alphaCost = coeffs.alpha * normDeltaV;
 
-    // Beta: Remaining Fuel Depletion (1 - FuelRatio) -> less fuel means HIGHER weight (protected)
-    const fuelRatio = (sat.fuelRemainingPct || 50) / 100.0;
-    const betaCost = coeffs.beta * (1.0 - fuelRatio);
+    // Beta: Categorical Propellant Scarcity w_fuel(category): LOW=0.9, MEDIUM=0.5, HIGH=0.1
+    const fuelPct = sat.fuelRemainingPct ?? 50;
+    const wFuel = fuelPct < (100 / 3) ? 0.9 : (fuelPct < (200 / 3) ? 0.5 : 0.1);
+    const betaCost = coeffs.beta * wFuel;
 
     // Gamma: Mission Priority (1 to 10 scale -> normalized to 0.1 to 1.0)
     const normPriority = (sat.missionPriority || 5) / 10.0;
@@ -78,7 +79,11 @@ export class S2SCANGameTheory {
     const normRecovery = Math.min(1.0, (sat.recoveryCost || 0.4) / 1.5);
     const etaCost = coeffs.eta * normRecovery;
 
-    const totalWeight = alphaCost + betaCost + gammaCost + deltaCost + etaCost;
+    // Local Reputation Penalty (Sec. 5.7.4): reduces shielding on prior liars
+    const repScore = sat.reputationScore ?? 1.0;
+    const repPenalty = 0.60 * (1.0 - Math.max(0.0, Math.min(1.0, repScore)));
+
+    const totalWeight = Math.max(0.0, alphaCost + betaCost + gammaCost + deltaCost + etaCost - repPenalty);
 
     return {
       totalWeight: Number(totalWeight.toFixed(4)),

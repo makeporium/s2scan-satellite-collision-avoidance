@@ -3,577 +3,520 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>S2SCAN: Autonomous Satellite Collision Avoidance Protocol & Simulator</title>
+  <title>S2SCAN: Autonomous Satellite Collision Avoidance Protocol &amp; Simulator</title>
   <meta name="description" content="Aerospace-grade decentralized peer-to-peer collision avoidance protocol for cross-operator satellites using zero-knowledge privacy, game-theoretic bargaining, and BFT fallbacks.">
-  
-  <!-- Bespoke Aerospace Mission Typography from Google Fonts -->
+
+  <!-- Clean Aerospace Mission Typography -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Rajdhani:wght@500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
-  
-  <link rel="stylesheet" href="css/style.css?v=2.1">
-  <link rel="stylesheet" href="css/components.css?v=2.1">
-  <link rel="stylesheet" href="css/presentation.css?v=2.1">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&family=Rajdhani:wght@600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+
+  <link rel="stylesheet" href="css/presentation.css?v=3.0">
+  <link rel="stylesheet" href="css/style.css?v=3.0">
+  <link rel="stylesheet" href="css/components.css?v=3.0">
 </head>
-<body class="dark-theme">
+<body class="daylight-theme">
 
-  <!-- Top Aerospace Navigation Header -->
-  <header class="app-header">
-    <div class="header-left">
-      <div class="brand-logo">
-        <span class="logo-icon">🛰️</span>
-        <div>
-          <h1 class="logo-title">S2SCAN PROTOCOL</h1>
-          <span class="logo-subtitle">Autonomous Cross-Operator Collision Avoidance Simulator</span>
+  <div class="app-shell">
+
+    <!-- Left Aerospace Navigation Rail -->
+    <aside class="nav-rail" aria-label="Primary Navigation">
+      <div class="rail-brand" title="S2SCAN Protocol Engine">
+        <div class="rail-logo-mark">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="9.5" y="9.5" width="5" height="5" rx="1"/>
+            <path d="M4 8l4 4-4 4-2-2 2-2-2-2 2-2z"/>
+            <path d="M20 8l-4 4 4 4 2-2-2-2 2-2-2-2z"/>
+            <path d="M12 5V2M12 22v-3"/>
+          </svg>
         </div>
-      </div>
-    </div>
-
-    <!-- Live Stats Ticker -->
-    <div class="stats-ticker">
-      <div class="ticker-item">
-        <span class="t-label">ACTIVE SATELLITES</span>
-        <span class="t-val">18,049</span>
-      </div>
-      <div class="ticker-divider"></div>
-      <div class="ticker-item">
-        <span class="t-label">DAILY CDMs</span>
-        <span class="t-val">~600,000</span>
-      </div>
-      <div class="ticker-divider"></div>
-      <div class="ticker-item">
-        <span class="t-label">STARLINK BURNS</span>
-        <span class="t-val">822 / day</span>
-      </div>
-      <div class="ticker-divider"></div>
-      <div class="ticker-item">
-        <span class="t-label">ISL LATENCY</span>
-        <span class="t-val">12.4 ms</span>
-      </div>
-    </div>
-
-    <div class="header-right">
-      <button class="btn-presentation-mode" id="btnLaunchPresentation" title="Launch Interactive Viva Defense Slide Deck" style="display: none;">
-        VIVA DEFENSE DECK
-      </button>
-      <div class="status-indicator">
-        <span class="pulse-dot"></span>
-        <span id="systemStatusText">SIMULATOR READY</span>
-      </div>
-      <div class="header-clock" id="headerClock">UTC 2026-10-15</div>
-    </div>
-  </header>
-
-  <!-- Navigation Tab Bar -->
-  <nav class="nav-bar">
-    <button class="nav-tab active" data-tab="tab_simulator">
-      <span class="tab-idx">01</span> CONSOLE
-    </button>
-    <button class="nav-tab" data-tab="tab_prj" style="display: none;">
-      <span class="tab-idx">PRJ</span> PRJ EVALUATION (25M)
-    </button>
-    <button class="nav-tab" data-tab="tab_variables">
-      <span class="tab-idx">02</span> VARIABLES [105+]
-    </button>
-    <button class="nav-tab" data-tab="tab_game_theory">
-      <span class="tab-idx">03</span> GAME THEORY
-    </button>
-    <button class="nav-tab" data-tab="tab_crypto">
-      <span class="tab-idx">04</span> CRYPTO
-    </button>
-    <button class="nav-tab" data-tab="tab_datasets">
-      <span class="tab-idx">05</span> DATASETS
-    </button>
-    <button class="nav-tab" data-tab="tab_backend_matrix">
-      <span class="tab-idx">06</span> ARCHITECTURE
-    </button>
-    <button class="nav-tab" data-tab="tab_benchmarks" style="display: none;">
-      <span class="tab-idx">BENCH</span> BENCHMARKS
-    </button>
-    <button class="nav-tab" data-tab="tab_paper" style="display: none;">
-      <span class="tab-idx">PAPER</span> RESEARCH PAPER
-    </button>
-    <button class="nav-tab" data-tab="tab_docs" style="display: none;">
-      <span class="tab-idx">DOCS</span> MASTER DOCS
-    </button>
-  </nav>
-
-  <!-- Main View Container -->
-  <main class="main-content">
-
-    <!-- ========================================== -->
-    <!-- TAB 1: SIMULATOR & NEGOTIATION CONSOLE -->
-    <!-- ========================================== -->
-    <section class="tab-pane active" id="tab_simulator">
-      
-      <!-- Top 6-Stage Protocol Bar -->
-      <div class="protocol-stages-wrapper">
-        <div class="protocol-stages-bar" id="protocolStagesBar">
-          <!-- Dynamically generated stage indicators -->
-        </div>
+        <span class="rail-wordmark">S2SCAN</span>
       </div>
 
-      <!-- Simulator Action Controls Bar -->
-      <div class="sim-controls-bar">
-        <div class="control-group-left">
-          <label for="scenarioSelector" class="ctrl-label">Conjunction Scenario:</label>
-          <select id="scenarioSelector" class="scenario-select">
-            <!-- Scenarios loaded dynamically -->
-          </select>
+      <nav class="nav-bar">
+        <button class="nav-tab active" data-tab="tab_simulator" title="Mission Console &amp; 2D/3D Simulator">
+          <span class="nav-icon">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="9"/>
+              <path d="M3.6 9h16.8M3.6 15h16.8M12 3a13.5 13.5 0 0 1 0 18M12 3a13.5 13.5 0 0 0 0 18"/>
+            </svg>
+          </span>
+          <span class="nav-label">Console</span>
+        </button>
+
+        <button class="nav-tab" data-tab="tab_game_theory" title="Nash Bargaining &amp; Fairness Weights">
+          <span class="nav-icon">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M3 3v18h18"/>
+              <rect x="7" y="10" width="3" height="7" rx="0.5"/>
+              <rect x="12" y="6" width="3" height="11" rx="0.5"/>
+              <rect x="17" y="12" width="3" height="5" rx="0.5"/>
+            </svg>
+          </span>
+          <span class="nav-label">Theory</span>
+        </button>
+
+        <button class="nav-tab" data-tab="tab_crypto" title="Ed25519, Pedersen ZKP &amp; UDP Sockets">
+          <span class="nav-icon">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+              <path d="M9 12l2 2 4-4"/>
+            </svg>
+          </span>
+          <span class="nav-label">Crypto</span>
+        </button>
+
+        <button class="nav-tab" data-tab="tab_datasets" title="CelesTrak SGP4 &amp; CDM Catalog">
+          <span class="nav-icon">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <ellipse cx="12" cy="5" rx="8" ry="3"/>
+              <path d="M4 5v7c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/>
+              <path d="M4 12v7c0 1.7 3.6 3 8 3s8-1.3 8-3v-7"/>
+            </svg>
+          </span>
+          <span class="nav-label">Datasets</span>
+        </button>
+
+        <button class="nav-tab" data-tab="tab_benchmarks" title="Phase-2 Monte Carlo Results &amp; Verification">
+          <span class="nav-icon">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M22 12h-4l-3 7-4-14-3 7H2"/>
+            </svg>
+          </span>
+          <span class="nav-label">Results</span>
+        </button>
+      </nav>
+
+      <div class="rail-footer">
+        <button class="rail-theme-btn" id="btnThemeToggle" title="Toggle Daylight / Night Mission Theme" aria-label="Toggle Theme">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
+          </svg>
+        </button>
+      </div>
+    </aside>
+
+    <!-- Right Workspace Column -->
+    <div class="app-workspace">
+
+      <!-- Top Aerospace Header -->
+      <header class="app-header">
+        <div class="header-left">
+          <div class="brand-logo">
+            <div>
+              <h1 class="logo-title">S2SCAN PROTOCOL</h1>
+              <span class="logo-subtitle">Autonomous Cross-Operator Collision Avoidance Simulator</span>
+            </div>
+          </div>
         </div>
 
-        <div class="control-group-center">
-          <button id="btnStep" class="btn btn-primary" title="Execute next protocol step">
-            STEP PROTOCOL
-          </button>
-          <button id="btnAutoPlay" class="btn btn-secondary" title="Auto-advance all stages">
-            AUTO RUN
-          </button>
-          <button id="btnReset" class="btn btn-ghost" title="Reset current scenario">
-            RESET
-          </button>
+        <!-- Clean Hairline KPI Telemetry Strip -->
+        <div class="stats-ticker">
+          <div class="ticker-item">
+            <span class="t-label">ACTIVE SATELLITES</span>
+            <span class="t-val kpi-blue">18,049</span>
+          </div>
+          <div class="ticker-divider"></div>
+          <div class="ticker-item">
+            <span class="t-label">DAILY CDMs</span>
+            <span class="t-val kpi-teal">~600,000</span>
+          </div>
+          <div class="ticker-divider"></div>
+          <div class="ticker-item">
+            <span class="t-label">STARLINK BURNS</span>
+            <span class="t-val kpi-navy">822 / day</span>
+          </div>
+          <div class="ticker-divider"></div>
+          <div class="ticker-item">
+            <span class="t-label">ISL LATENCY</span>
+            <span class="t-val kpi-amber">12.4 ms</span>
+          </div>
         </div>
 
-        <div class="control-group-right">
-          <button id="btnInjectLie" class="btn btn-danger-outline" title="Simulate satellite cheating on fuel">
-            INJECT BYZANTINE FAULT
-          </button>
-          <button id="btnInjectDrop" class="btn btn-warning-outline" title="Simulate 30% ISL packet drop">
-            INJECT PACKET DROP
-          </button>
-          <span id="protocolStatusBadge" class="status-badge badge-ready">STATUS: READY</span>
+        <!-- Top-Right Orbital Horizon Status Zone -->
+        <div class="header-right">
+          <div class="horizon-backdrop" aria-hidden="true"></div>
+          <div class="header-right-content">
+            <div class="status-indicator">
+              <span class="pulse-dot"></span>
+              <span id="systemStatusText">SIMULATOR READY</span>
+            </div>
+            <div class="header-clock" id="headerClock">UTC 2026-10-15</div>
+          </div>
         </div>
-      </div>
+      </header>
 
-      <!-- Main Two-Column Simulator Display -->
-      <div class="simulator-grid">
-        
-        <!-- Left Column: Visual Radar & Telemetry -->
-        <div class="grid-left-col">
-          
-          <!-- Orbital Canvas Container -->
-          <div class="card orbital-canvas-card">
-            <div class="card-header">
-              <span class="card-title">INTER-SATELLITE ORBITAL CONJUNCTION GEOMETRY</span>
-              <div class="radar-quick-tools">
-                <div class="radar-globe-segmented">
-                  <button class="radar-globe-btn active" id="btnViewRadar2D">2D RADAR</button>
-                  <button class="radar-globe-btn" id="btnViewGlobe3D">3D GLOBE</button>
-                </div>
-                <button id="btnZoomOut" class="btn-tool-sm" title="Zoom Out">−</button>
-                <span id="zoomDisplay" class="zoom-label">1.0x</span>
-                <button id="btnZoomIn" class="btn-tool-sm" title="Zoom In">+</button>
-                <button id="btnZoomReset" class="btn-tool-sm" title="Reset View">RESET</button>
-                <label class="toggle-sm"><input type="checkbox" id="chkCovariance" checked> Covariance</label>
-                <label class="toggle-sm"><input type="checkbox" id="chkVectors" checked> Vectors</label>
+      <!-- Main View Container -->
+      <main class="main-content">
+
+        <!-- ========================================== -->
+        <!-- TAB 1: SIMULATOR & NEGOTIATION CONSOLE     -->
+        <!-- ========================================== -->
+        <section class="tab-pane active" id="tab_simulator">
+
+          <!-- Top 6-Stage Protocol Bar -->
+          <div class="protocol-stages-wrapper">
+            <div class="protocol-stages-bar" id="protocolStagesBar">
+              <!-- Dynamically generated stage indicators -->
+            </div>
+          </div>
+
+          <!-- Simulator Action Controls Bar -->
+          <div class="sim-controls-bar">
+            <div class="controls-row-top">
+              <div class="control-group-left">
+                <label for="scenarioSelector" class="ctrl-label">Conjunction Scenario:</label>
+                <select id="scenarioSelector" class="scenario-select">
+                  <!-- Scenarios loaded dynamically -->
+                </select>
+              </div>
+
+              <div class="control-group-center">
+                <button id="btnStep" class="btn btn-primary" title="Execute next protocol step">
+                  ▶ STEP PROTOCOL
+                </button>
+                <button id="btnAutoPlay" class="btn btn-secondary" title="Auto-advance all stages">
+                  ▶ AUTO RUN
+                </button>
+                <button id="btnReset" class="btn btn-ghost" title="Reset current scenario">
+                  ↻ RESET
+                </button>
               </div>
             </div>
-            <div class="canvas-wrapper" style="position: relative;">
-              <canvas id="orbitCanvas"></canvas>
-              <canvas id="globeCanvas" style="display: none; width: 100%; height: 100%; position: absolute; top: 0; left: 0;"></canvas>
-            </div>
-            
-            <!-- Timeline Scrubbing Bar -->
-            <div class="timeline-scrub-bar">
-              <span class="t-scrub-label">Scrub Timeline:</span>
-              <input type="range" id="sliderTimelineScrub" min="0.05" max="0.95" step="0.01" value="0.1" class="timeline-slider">
-              <button id="btnResumePlay" class="btn-tool-sm" title="Resume Real-Time Animation">PLAY</button>
-            </div>
 
-            <div class="canvas-footer-stats">
-              <div class="c-stat">
-                <span class="cs-label">Time to TCA:</span>
-                <span class="cs-val" id="hudTca">94.2 s</span>
-              </div>
-              <div class="c-stat">
-                <span class="cs-label">Miss Distance:</span>
-                <span class="cs-val highlight-danger" id="hudMiss">142 m</span>
-              </div>
-              <div class="c-stat">
-                <span class="cs-label">Collision Risk (Pc): 
-                  <button class="btn-what" id="whatPc" title="What is Collision Probability?">[WHAT]</button>
-                  <button class="btn-why" id="whyPc" title="Verify Foster 1992 Formula">[WHY]</button>
-                </span>
-                <span class="cs-val highlight-danger" id="hudPc">1.84e-3</span>
-              </div>
-              <div class="c-stat">
-                <span class="cs-label">Crosslink Status:</span>
-                <span class="cs-val highlight-success">CCSDS Proximity-1 Connected</span>
+            <div class="controls-row-bottom">
+              <div class="control-group-right">
+                <button id="btnInjectLie" class="btn btn-danger-outline" title="Simulate satellite cheating on fuel">
+                  🛡 INJECT BYZANTINE FAULT
+                </button>
+                <button id="btnInjectDrop" class="btn btn-warning-outline" title="Simulate 30% ISL packet drop">
+                  ✉ INJECT PACKET DROP
+                </button>
+                <span id="protocolStatusBadge" class="status-badge badge-ready">STATUS: READY</span>
               </div>
             </div>
           </div>
 
-          <!-- Interactive Flight Dynamics & Negotiation Control Cockpit -->
-          <div class="card cockpit-card">
-            <div class="card-header">
-              <div>
-                <span class="card-title">FLIGHT DYNAMICS & DECISION OVERRIDE CONSOLE</span>
-                <span class="card-subtitle">Real-time parameters: satellite fuel budgets, craft classifications, TCA countdown, and manual vector overrides</span>
-              </div>
-              <span class="badge-accent" id="cockpitModeBadge">MANUAL INTERACTIVE MODE</span>
-            </div>
+          <!-- Primary Above-the-Fold Split: Orbital Plot + Live Message Trace -->
+          <div class="simulator-grid">
 
-            <div class="cockpit-body">
-              <!-- Live Sat A vs Sat B Tuning Sliders -->
-              <div class="cockpit-params-grid">
-                
-                <!-- Satellite A Parameter Box -->
-                <div class="sat-param-box sat-a-box">
-                  <div class="box-head">
-                    <span class="sat-dot dot-a"></span>
-                    <strong>Satellite A (Target)</strong>
+            <!-- Left Column: Orbital Conjunction Geometry Plot -->
+            <div class="card orbital-canvas-card">
+              <div class="card-header">
+                <span class="card-title">INTER-SATELLITE ORBITAL CONJUNCTION GEOMETRY</span>
+                <div class="radar-quick-tools">
+                  <div class="radar-globe-segmented">
+                    <button class="radar-globe-btn active" id="btnViewRadar2D">2D RADAR</button>
+                    <button class="radar-globe-btn" id="btnViewGlobe3D">3D GLOBE</button>
                   </div>
-                  <div class="param-row">
-                    <label>Propellant Fuel: <span id="lblFuelA" class="val-pill">78%</span></label>
-                    <input type="range" id="sliderFuelA" min="1" max="100" value="78" class="cockpit-slider">
+                  <div class="zoom-pill">
+                    <button id="btnZoomOut" class="btn-tool-sm" title="Zoom Out">−</button>
+                    <span id="zoomDisplay" class="zoom-label">1.0x</span>
+                    <button id="btnZoomIn" class="btn-tool-sm" title="Zoom In">+</button>
                   </div>
-                  <div class="param-row">
-                    <label>Craft Classification:</label>
-                    <select id="selClassA" class="cockpit-select">
-                      <option value="commercial">Commercial Megaconstellation (Starlink)</option>
-                      <option value="geo">Geostationary Telecomm (GEO ±0.05°)</option>
-                      <option value="crewed">Crewed Space Habitat (ISS / Tiangong)</option>
-                      <option value="science">Scientific Observatory (Sentinel)</option>
-                      <option value="debris">Non-Maneuverable Debris (Dead Bus)</option>
-                    </select>
-                  </div>
+                  <button id="btnZoomReset" class="btn-tool-sm" title="Reset View">RESET</button>
+                  <label class="toggle-sm"><input type="checkbox" id="chkCovariance" checked> Covariance</label>
+                  <label class="toggle-sm"><input type="checkbox" id="chkVectors" checked> Vectors</label>
                 </div>
-
-                <!-- Satellite B Parameter Box -->
-                <div class="sat-param-box sat-b-box">
-                  <div class="box-head">
-                    <span class="sat-dot dot-b"></span>
-                    <strong>Satellite B (Chaser)</strong>
-                  </div>
-                  <div class="param-row">
-                    <label>Propellant Fuel: <span id="lblFuelB" class="val-pill">24%</span></label>
-                    <input type="range" id="sliderFuelB" min="1" max="100" value="24" class="cockpit-slider">
-                  </div>
-                  <div class="param-row">
-                    <label>Craft Classification:</label>
-                    <select id="selClassB" class="cockpit-select">
-                      <option value="commercial">Commercial Megaconstellation (OneWeb)</option>
-                      <option value="geo">Geostationary Telecomm (GEO ±0.05°)</option>
-                      <option value="crewed">Crewed Space Habitat (ISS / Tiangong)</option>
-                      <option value="science">Scientific Observatory (Hubble)</option>
-                      <option value="debris">Non-Maneuverable Debris (Rocket Body)</option>
-                    </select>
-                  </div>
-                </div>
-
               </div>
 
-              <!-- Conjunction Urgency & Maneuver Tuning -->
-              <div class="maneuver-tuning-bar">
-                <div class="tuning-col">
-                  <label>TCA Urgency Countdown: <strong id="lblTcaSlider">94s</strong></label>
-                  <input type="range" id="sliderTcaUrgency" min="10" max="300" value="94" class="cockpit-slider">
-                  <span class="tuning-sub">Formula 4 Rubinstein Discount D(t): <strong id="lblDiscountVal" style="color: #00e5ff">85.2%</strong> 
-                    <button class="btn-what" id="whatRubinstein" title="What is Rubinstein Discount?">[WHAT]</button>
-                    <button class="btn-why" id="whyRubinstein" title="Verify Formula 4">[WHY]</button>
+              <div class="canvas-wrapper">
+                <canvas id="orbitCanvas"></canvas>
+                <canvas id="globeCanvas" style="display: none; width: 100%; height: 100%; position: absolute; top: 0; left: 0;"></canvas>
+              </div>
+
+              <!-- Timeline Scrubbing Bar -->
+              <div class="timeline-scrub-bar">
+                <span class="t-scrub-label">Scrub Timeline:</span>
+                <input type="range" id="sliderTimelineScrub" min="0.05" max="0.95" step="0.01" value="0.1" class="timeline-slider">
+                <button id="btnResumePlay" class="btn-tool-sm btn-tool-play" title="Resume Real-Time Animation">▶ PLAY</button>
+              </div>
+
+              <div class="canvas-footer-stats">
+                <div class="c-stat">
+                  <span class="cs-label">Time to TCA:</span>
+                  <span class="cs-val" id="hudTca">94.2 s</span>
+                </div>
+                <div class="c-stat">
+                  <span class="cs-label">Miss Distance:</span>
+                  <span class="cs-val highlight-danger" id="hudMiss">142 m</span>
+                </div>
+                <div class="c-stat">
+                  <span class="cs-label">Collision Risk (<i>P</i><sub>c</sub>):
+                    <button class="btn-what" id="whatPc" title="What is Collision Probability?">[WHAT]</button>
+                    <button class="btn-why" id="whyPc" title="Verify Foster 1992 Formula">[WHY]</button>
                   </span>
+                  <span class="cs-val highlight-danger" id="hudPc">1.84e-3</span>
                 </div>
-                <div class="tuning-col">
-                  <label>Maneuver Burn Vector: 
-                    <button class="btn-what" id="whatBurnVector" title="What are Burn Vectors?">[WHAT]</button>
-                    <button class="btn-why" id="whyBurnVector" title="Verify Gauss Mechanics">[WHY]</button>
-                  </label>
-                  <div class="btn-group-segmented">
-                    <button class="btn-seg active" data-dir="radial">Radial-Out (+R)</button>
-                    <button class="btn-seg" data-dir="intrack">In-Track (+I)</button>
-                    <button class="btn-seg" data-dir="crosstrack">Cross-Track (+C)</button>
-                  </div>
-                  <div class="dv-slider-box">
-                    <span>Δv Magnitude: <strong id="lblDvVal">0.32 m/s</strong></span>
-                    <input type="range" id="sliderDvMagnitude" min="0.1" max="3.0" step="0.05" value="1.0" class="cockpit-slider">
-                  </div>
+                <div class="c-stat">
+                  <span class="cs-label">Crosslink:</span>
+                  <span class="cs-val highlight-success">CCSDS Proximity-1</span>
                 </div>
               </div>
+            </div>
 
-              <!-- Manual Decision Override Actions -->
-              <div class="manual-override-action-bar">
-                <span class="override-label">Command Actions:</span>
-                <button id="btnAutoSolve" class="btn btn-primary btn-sm">
-                  SOLVE NASH BARGAINING
-                </button>
-                <button class="btn-what" id="whatNash" title="What is Nash Bargaining?">[WHAT]</button>
-                <button class="btn-why" id="whyNash" title="Verify Nash Weights">[WHY]</button>
-                <button id="btnForceSatA" class="btn btn-cyan btn-sm">
-                  COMMAND SAT A BURN
-                </button>
-                <button id="btnForceSatB" class="btn btn-warning btn-sm">
-                  COMMAND SAT B BURN
-                </button>
-                <button id="btnTestCollision" class="btn btn-danger btn-sm">
-                  COLLISION TEST (HOLD COURSE)
-                </button>
-                <button id="btnLoad3WayCluster" class="btn btn-warning btn-sm" title="Simulate 3-satellite cluster encounter">
-                  3-WAY CLUSTER
-                </button>
-                <button class="btn-what" id="what3Way" title="What is 3-Way Cluster?">[WHAT]</button>
-                <button class="btn-why" id="why3Way" title="Verify Secondary Constraint">[WHY]</button>
+            <!-- Right Column: Protocol Message Trace Log -->
+            <div class="card message-log-card">
+              <div class="card-header">
+                <div>
+                  <span class="card-title">S2SCAN MESSAGE TRACE LOG</span>
+                  <span class="card-subtitle">Real-time peer-to-peer packet exchange</span>
+                </div>
+                <span class="packet-counter" id="packetCountBadge">● Live Feed</span>
+              </div>
+              <div class="message-log-container" id="messageLogContainer">
+                <!-- Populated dynamically with protocol messages -->
+              </div>
+            </div>
+
+          </div>
+
+          <!-- Below the Fold: Dual Telemetry + Interactive Flight Dynamics Cockpit -->
+          <div class="secondary-console-deck">
+
+            <!-- Dual Satellite Telemetry Cards -->
+            <div class="dual-sat-cards-grid">
+              <div class="card sat-telemetry-card" id="cardSatA"></div>
+              <div class="card sat-telemetry-card" id="cardSatB"></div>
+            </div>
+
+            <!-- Interactive Flight Dynamics & Phase-2 BAA Control Cockpit -->
+            <div class="card cockpit-card">
+              <div class="card-header">
+                <div>
+                  <span class="card-title">FLIGHT DYNAMICS &amp; PHASE-2 DEFENSE OVERRIDE CONSOLE</span>
+                  <span class="card-subtitle">Real-time propellant budgets, craft classifications, BAA observation richness, Safe-Abort fallback, and manual vector overrides</span>
+                </div>
+                <span class="badge-accent" id="cockpitModeBadge">MANUAL INTERACTIVE MODE</span>
               </div>
 
+              <div class="cockpit-body">
+                <!-- Live Sat A vs Sat B Tuning Sliders -->
+                <div class="cockpit-params-grid">
+                  <div class="sat-param-box sat-a-box">
+                    <div class="box-head">
+                      <span class="sat-dot dot-a"></span>
+                      <strong>Satellite A (Target)</strong>
+                    </div>
+                    <div class="param-row">
+                      <label>Propellant Fuel: <span id="lblFuelA" class="val-pill">78%</span></label>
+                      <input type="range" id="sliderFuelA" min="1" max="100" value="78" class="cockpit-slider">
+                    </div>
+                    <div class="param-row">
+                      <label>Craft Classification:</label>
+                      <select id="selClassA" class="cockpit-select">
+                        <option value="commercial">Commercial Megaconstellation (Starlink)</option>
+                        <option value="geo">Geostationary Telecomm (GEO ±0.05°)</option>
+                        <option value="crewed">Crewed Space Habitat (ISS / Tiangong)</option>
+                        <option value="science">Scientific Observatory (Sentinel)</option>
+                        <option value="debris">Non-Maneuverable Debris (Dead Bus)</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div class="sat-param-box sat-b-box">
+                    <div class="box-head">
+                      <span class="sat-dot dot-b"></span>
+                      <strong>Satellite B (Chaser)</strong>
+                    </div>
+                    <div class="param-row">
+                      <label>Propellant Fuel: <span id="lblFuelB" class="val-pill">24%</span></label>
+                      <input type="range" id="sliderFuelB" min="1" max="100" value="24" class="cockpit-slider">
+                    </div>
+                    <div class="param-row">
+                      <label>Craft Classification:</label>
+                      <select id="selClassB" class="cockpit-select">
+                        <option value="commercial">Commercial Megaconstellation (OneWeb)</option>
+                        <option value="geo">Geostationary Telecomm (GEO ±0.05°)</option>
+                        <option value="crewed">Crewed Space Habitat (ISS / Tiangong)</option>
+                        <option value="science">Scientific Observatory (Hubble)</option>
+                        <option value="debris">Non-Maneuverable Debris (Rocket Body)</option>
+                      </select>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Conjunction Urgency & Maneuver Tuning -->
+                <div class="maneuver-tuning-bar">
+                  <div class="tuning-col">
+                    <label>TCA Urgency Countdown: <strong id="lblTcaSlider">94s</strong></label>
+                    <input type="range" id="sliderTcaUrgency" min="10" max="300" value="94" class="cockpit-slider">
+                    <span class="tuning-sub">Formula 4 Rubinstein Discount <i>D</i>(<i>t</i>) = <i>e</i><sup>&minus;&lambda;/&Delta;<i>t</i></sup>: <strong id="lblDiscountVal" class="accent-cerulean">85.2%</strong>
+                      <button class="btn-what" id="whatRubinstein" title="What is Rubinstein Discount?">[WHAT]</button>
+                      <button class="btn-why" id="whyRubinstein" title="Verify Formula 4">[WHY]</button>
+                    </span>
+                  </div>
+                  <div class="tuning-col">
+                    <label>Maneuver Burn Vector:
+                      <button class="btn-what" id="whatBurnVector" title="What are Burn Vectors?">[WHAT]</button>
+                      <button class="btn-why" id="whyBurnVector" title="Verify Gauss Mechanics">[WHY]</button>
+                    </label>
+                    <div class="btn-group-segmented">
+                      <button class="btn-seg active" data-dir="radial">Radial-Out (+R)</button>
+                      <button class="btn-seg" data-dir="intrack">In-Track (+I)</button>
+                      <button class="btn-seg" data-dir="crosstrack">Cross-Track (+C)</button>
+                    </div>
+                    <div class="dv-slider-box">
+                      <span>Δv Magnitude: <strong id="lblDvVal">0.32 m/s</strong></span>
+                      <input type="range" id="sliderDvMagnitude" min="0.1" max="3.0" step="0.05" value="1.0" class="cockpit-slider">
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Phase-2 Behavioral Admissibility, Safe-Abort & Reputation Controls -->
+                <div class="maneuver-tuning-bar phase2-tuning-row">
+                  <div class="tuning-col">
+                    <label>Observation Richness <i>p</i><sub>obs</sub>: <strong id="lblPObsVal">50%</strong> <span class="muted-note">(<i>R</i>(<i>O</i>) = <strong id="lblROVal" class="accent-amber">16.7%</strong>)</span></label>
+                    <input type="range" id="sliderPObs" min="0" max="1" step="0.05" value="0.5" class="cockpit-slider">
+                    <label class="toggle-sm inline-check-dark">
+                      <input type="checkbox" id="chkObservedBurnB"> Independent SSN Observation (Sat B Past Burn Detected)
+                    </label>
+                    <div class="trust-slider-row">
+                      <label>Peer Trust Score (Sat B): <strong id="lblPeerTrustVal" class="accent-emerald">1.00</strong> <span id="lblPeerStrikes" class="val-pill">0 / 5 strikes</span></label>
+                      <input type="range" id="sliderPeerReputation" min="0" max="1" step="0.2" value="1.0" class="cockpit-slider">
+                    </div>
+                  </div>
+                  <div class="tuning-col">
+                    <label>Safe-Abort Fallback Rule (Sec. 5.7.3 &amp; 6.3):</label>
+                    <select id="selFallbackMode" class="cockpit-select">
+                      <option value="safe_abort">Fixed State-Dependent Safe-Abort + Mutual Burn m</option>
+                      <option value="inclination">Legacy Naive Inclination Rule (50.2% Loophole)</option>
+                    </select>
+                    <div class="dv-slider-box">
+                      <span>Pre-Commit Mutual Burn m: <strong id="lblMutualBurnM">1.00×</strong> (<span id="lblMutualCostMult" class="accent-cerulean">2.0× total, 0% exploitable</span>)</span>
+                      <input type="range" id="sliderMutualBurnM" min="0.3" max="1.0" step="0.1" value="1.0" class="cockpit-slider">
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Manual Decision Override Actions -->
+                <div class="manual-override-action-bar">
+                  <span class="override-label">Command Actions:</span>
+                  <button id="btnAutoSolve" class="btn btn-primary btn-sm">SOLVE NASH BARGAINING</button>
+                  <button class="btn-what" id="whatNash" title="What is Nash Bargaining?">[WHAT]</button>
+                  <button class="btn-why" id="whyNash" title="Verify Nash Weights">[WHY]</button>
+                  <button id="btnForceSatA" class="btn btn-cyan btn-sm">COMMAND SAT A BURN</button>
+                  <button id="btnForceSatB" class="btn btn-warning btn-sm">COMMAND SAT B BURN</button>
+                  <button id="btnTestCollision" class="btn btn-danger btn-sm">COLLISION TEST (HOLD COURSE)</button>
+                  <button id="btnLoad3WayCluster" class="btn btn-warning btn-sm" title="Simulate 3-satellite cluster encounter">3-WAY CLUSTER</button>
+                  <button class="btn-what" id="what3Way" title="What is 3-Way Cluster?">[WHAT]</button>
+                  <button class="btn-why" id="why3Way" title="Verify Secondary Constraint">[WHY]</button>
+                </div>
+              </div>
             </div>
+
           </div>
 
-          <!-- Dual Satellite Telemetry Cards -->
-          <div class="dual-sat-cards-grid">
-            <div class="card sat-telemetry-card" id="cardSatA">
-              <!-- Dynamically populated Sat A telemetry -->
-            </div>
-            <div class="card sat-telemetry-card" id="cardSatB">
-              <!-- Dynamically populated Sat B telemetry -->
-            </div>
-          </div>
+          <!-- Spacecraft Showcase & Conjunction Hazard Matrix Panel (Full Width) -->
+          <div class="card spacecraft-showcase-card" id="spacecraftShowcasePanel"></div>
 
-        </div>
-
-        <!-- Right Column: Protocol Message Trace Log -->
-        <div class="grid-right-col">
-          <div class="card message-log-card">
+          <!-- 4-Tier Fallback Hierarchy Reference -->
+          <div class="card fallback-summary-card">
             <div class="card-header">
-              <div>
-                <span class="card-title">S2SCAN Message Trace Log</span>
-                <span class="card-subtitle">Real-time peer-to-peer packet exchange</span>
+              <span class="card-title">S2SCAN 4-TIER FAILSAFE HIERARCHY</span>
+              <span class="badge-subtle">Byzantine Fault Tolerance</span>
+            </div>
+            <div class="fallback-tiers-list">
+              <div class="tier-item active">
+                <span class="tier-num">L1</span>
+                <div>
+                  <strong>Direct S2SCAN Peer-to-Peer Negotiation</strong>
+                  <p>Bilateral consensus via cryptographic commitments &amp; game-theoretic weights.</p>
+                </div>
               </div>
-              <span class="packet-counter" id="packetCountBadge">Live Feed</span>
-            </div>
-            <div class="message-log-container" id="messageLogContainer">
-              <!-- Populated dynamically with protocol messages -->
+              <div class="tier-item">
+                <span class="tier-num">L2</span>
+                <div>
+                  <strong>Predefined Rules of the Road</strong>
+                  <p>Deterministic right-of-way rules if communication link drops or fraud occurs.</p>
+                </div>
+              </div>
+              <div class="tier-item">
+                <span class="tier-num">L3</span>
+                <div>
+                  <strong>Local Autonomous Emergency Avoidance Burn</strong>
+                  <p>Unilateral radial-out burn executed by onboard safety controller when TCA &lt; 60s.</p>
+                </div>
+              </div>
+              <div class="tier-item">
+                <span class="tier-num">L4</span>
+                <div>
+                  <strong>Ground Flight Operations Emergency Escalation</strong>
+                  <p>Dispatches high-priority alert to NASA/ESA/SpaceForce flight director consoles.</p>
+                </div>
+              </div>
             </div>
           </div>
-        </div>
 
-      </div>
+        </section>
 
-      <!-- Spacecraft Showcase & Conjunction Hazard Matrix Panel (Full Width) -->
-      <div class="card spacecraft-showcase-card" id="spacecraftShowcasePanel">
-        <!-- Dynamically populated spacecraft showcase & hazard matrix -->
-      </div>
-
-      <!-- 4-Tier Fallback Hierarchy Reference -->
-      <div class="card fallback-summary-card">
-        <div class="card-header">
-          <span class="card-title">S2SCAN 4-Tier Failsafe Hierarchy</span>
-          <span class="badge-subtle">Byzantine Fault Tolerance</span>
-        </div>
-        <div class="fallback-tiers-list">
-          <div class="tier-item active">
-            <span class="tier-num">L1</span>
+        <!-- ========================================== -->
+        <!-- TAB 2: GAME THEORY STUDIO                  -->
+        <!-- ========================================== -->
+        <section class="tab-pane" id="tab_game_theory">
+          <div class="content-header">
             <div>
-              <strong>Direct S2SCAN Peer-to-Peer Negotiation</strong>
-              <p>Bilateral consensus via cryptographic commitments & game-theoretic weights.</p>
+              <h2>Multi-Attribute Game Theory &amp; Negotiation Weight Engine</h2>
+              <p class="section-desc">
+                Tune the objective cost weights (α, β, γ, δ, η) in real time to see how the
+                Nash Bargaining Solution and Rubinstein alternating-offers model select the maneuvering satellite.
+              </p>
             </div>
           </div>
-          <div class="tier-item">
-            <span class="tier-num">L2</span>
+          <div id="gameTheoryStudio"></div>
+        </section>
+
+        <!-- ========================================== -->
+        <!-- TAB 3: CRYPTOGRAPHIC INSPECTOR             -->
+        <!-- ========================================== -->
+        <section class="tab-pane" id="tab_crypto">
+          <div class="content-header">
             <div>
-              <strong>Predefined Rules of the Road</strong>
-              <p>Deterministic right-of-way rules if communication link drops or fraud occurs.</p>
+              <h2>Cryptographic Security &amp; Zero-Knowledge Privacy Architecture</h2>
+              <p class="section-desc">
+                Inspect Ed25519 digital signatures, anti-replay nonces, SHA-256 categorical commitments,
+                RFC-2409 1024-bit Pedersen Fiat-Shamir ZKP proofs, and live UDP socket exchanges.
+              </p>
             </div>
           </div>
-          <div class="tier-item">
-            <span class="tier-num">L3</span>
+          <div id="cryptoDeepDive"></div>
+        </section>
+
+        <!-- ========================================== -->
+        <!-- TAB 4: REAL-WORLD DATASETS                 -->
+        <!-- ========================================== -->
+        <section class="tab-pane" id="tab_datasets">
+          <div class="content-header">
             <div>
-              <strong>Local Autonomous Emergency Avoidance Burn</strong>
-              <p>Unilateral radial-out burn executed by onboard safety controller when TCA < 60s.</p>
+              <h2>Real-World Orbital Ephemeris &amp; Conjunction Datasets</h2>
+              <p class="section-desc">
+                Explore authentic Space-Track Conjunction Data Messages (CDMs), CelesTrak Starlink TLE ephemerides,
+                and the ESA Kelvins Collision Avoidance dataset used to drive S2SCAN.
+              </p>
             </div>
           </div>
-          <div class="tier-item">
-            <span class="tier-num">L4</span>
+          <div id="datasetsViewer"></div>
+        </section>
+
+        <!-- ========================================== -->
+        <!-- TAB 5: PHASE-2 MONTE CARLO BENCHMARKS      -->
+        <!-- ========================================== -->
+        <section class="tab-pane" id="tab_benchmarks">
+          <div class="content-header">
             <div>
-              <strong>Ground Flight Operations Emergency Escalation</strong>
-              <p>Dispatches high-priority alert to NASA/ESA/SpaceForce flight director consoles.</p>
+              <h2>Chapter 6: Empirical Research Results &amp; Verification (N = 200,000 Monte Carlo Trials)</h2>
+              <p class="section-desc">
+                Deterministic results (seeds 42, 99, 7, 11, 23) comparing baseline vs Behavioral Admissibility Attestation (BAA),
+                State-Dependent Safe-Abort, Attested Fairness Manipulability, and Reputation Attrition (Tables 4–9 &amp; Figures 4–8).
+              </p>
             </div>
           </div>
-        </div>
-      </div>
+          <div id="benchmarksViewer"></div>
+        </section>
 
-    </section>
-
-    <!-- ========================================== -->
-    <!-- TAB: PRJ ACADEMIC REVIEW & FORMAL RUBRIC -->
-    <!-- ========================================== -->
-    <section class="tab-pane" id="tab_prj">
-      <div id="prjViewer">
-        <!-- Dynamically rendered by app.js from prj-report.js -->
-      </div>
-    </section>
-
-    <!-- ========================================== -->
-    <!-- TAB 2: 105+ VARIABLES DATABASE -->
-    <!-- ========================================== -->
-    <section class="tab-pane" id="tab_variables">
-      <div class="content-header">
-        <div>
-          <h2>105+ Variables of Autonomous Satellite Negotiation</h2>
-          <p class="section-desc">
-            Complete database of orbital kinematics, propulsion budgets, mission priorities, satellite class constraints,
-            and extreme edge cases that determine maneuver assignment.
-          </p>
-        </div>
-        <div class="search-box">
-          <input type="text" id="varSearchInput" placeholder="Search by variable name or reason...">
-        </div>
-      </div>
-
-      <!-- Categories Filter Tabs -->
-      <div class="categories-pill-bar" id="varCategoriesList">
-        <!-- Rendered dynamically -->
-      </div>
-
-      <div class="table-meta-bar">
-        <span id="varRowCount">Showing all 105 variables</span>
-        <span class="formula-hint">Weights calculated via $W_i = \sum w_k \cdot v_k$ with hard constraints $\to \infty$</span>
-      </div>
-
-      <div class="table-container">
-        <table class="data-table">
-          <thead>
-            <tr>
-              <th style="width: 60px;">#</th>
-              <th>Variable Name & Research Impact</th>
-              <th style="width: 100px;">Unit / Type</th>
-              <th style="width: 180px;">Satellite A Value</th>
-              <th style="width: 180px;">Satellite B Value</th>
-              <th style="width: 120px;">Influence</th>
-            </tr>
-          </thead>
-          <tbody id="varTableBody">
-            <!-- Populated dynamically from variables-data.js -->
-          </tbody>
-        </table>
-      </div>
-    </section>
-
-    <!-- ========================================== -->
-    <!-- TAB 3: GAME THEORY STUDIO -->
-    <!-- ========================================== -->
-    <section class="tab-pane" id="tab_game_theory">
-      <div class="content-header">
-        <div>
-          <h2>Multi-Attribute Game Theory & Negotiation Weight Engine</h2>
-          <p class="section-desc">
-            Tune the objective cost weights ($\alpha, \beta, \gamma, \delta, \dots$) in real time to see how the
-            Nash Bargaining Solution and Rubinstein alternating-offers model dynamically select the maneuvering satellite.
-          </p>
-        </div>
-      </div>
-      <div id="gameTheoryStudio">
-        <!-- Dynamically rendered by app.js -->
-      </div>
-    </section>
-
-    <!-- ========================================== -->
-    <!-- TAB 4: CRYPTOGRAPHIC INSPECTOR -->
-    <!-- ========================================== -->
-    <section class="tab-pane" id="tab_crypto">
-      <div class="content-header">
-        <div>
-          <h2>Cryptographic Security & Zero-Knowledge Privacy Architecture</h2>
-          <p class="section-desc">
-            Inspect the Ed25519 digital signatures, anti-replay nonces, SHA-256 categorical commitment schemes,
-            and simulated Zero-Knowledge Proofs that allow competitors to negotiate without leaking sensitive telemetry.
-          </p>
-        </div>
-      </div>
-      <div id="cryptoDeepDive">
-        <!-- Dynamically rendered by app.js -->
-      </div>
-    </section>
-
-    <!-- ========================================== -->
-    <!-- TAB 5: REAL-WORLD DATASETS -->
-    <!-- ========================================== -->
-    <section class="tab-pane" id="tab_datasets">
-      <div class="content-header">
-        <div>
-          <h2>Real-World Orbital Ephemeris & Conjunction Datasets</h2>
-          <p class="section-desc">
-            Explore authentic Space-Track Conjunction Data Messages (CDMs), CelesTrak Starlink TLE ephemerides,
-            and the ESA Kelvins Collision Avoidance dataset used to benchmark S2SCAN.
-          </p>
-        </div>
-      </div>
-      <div id="datasetsViewer">
-        <!-- Dynamically rendered by app.js -->
-      </div>
-    </section>
-
-    <!-- ========================================== -->
-    <!-- TAB 6: FRONTEND VS BACKEND ROADMAP -->
-    <!-- ========================================== -->
-    <section class="tab-pane" id="tab_backend_matrix">
-      <div class="content-header">
-        <div>
-          <h2>Architecture Specification: Frontend Client vs. Python Backend</h2>
-          <p class="section-desc">
-            Detailed engineering breakdown of what is currently implemented in this frontend client versus
-            what components remain to be implemented in the Python backend.
-          </p>
-        </div>
-      </div>
-      <div id="backendMatrixTab">
-        <!-- Dynamically rendered by app.js -->
-      </div>
-    </section>
-
-    <!-- ========================================== -->
-    <!-- TAB 7: PHASE 4 MONTE CARLO BENCHMARKS -->
-    <!-- ========================================== -->
-    <section class="tab-pane" id="tab_benchmarks">
-      <div class="content-header">
-        <div>
-          <h2>Phase 4: Empirical Research Benchmarks (1,000 Monte Carlo Runs)</h2>
-          <p class="section-desc">
-            Rigorous statistical evaluation of S2SCAN against Baseline 1 (Random Selection) and Baseline 2 (Ground-Mediated 15-Minute Response Model)
-            across 1,000 randomized satellite conjunction scenarios.
-          </p>
-        </div>
-      </div>
-      <div id="benchmarksViewer">
-        <!-- Dynamically rendered by app.js -->
-      </div>
-    </section>
-
-    <!-- ========================================== -->
-    <!-- TAB 8: RESEARCH PAPER MANUSCRIPT -->
-    <!-- ========================================== -->
-    <section class="tab-pane" id="tab_paper">
-      <div class="content-header">
-        <div>
-          <h2>Academic Research Manuscript (IEEE / AIAA Format)</h2>
-          <p class="section-desc">
-            Complete publication-ready paper draft: theoretical formulations, Nash bargaining proofs,
-            anti-cheat theorems, and 1,000 Monte Carlo empirical benchmarks.
-          </p>
-        </div>
-      </div>
-      <div id="paperViewer">
-        <!-- Dynamically rendered by app.js -->
-      </div>
-    </section>
-
-    <!-- ========================================== -->
-    <!-- TAB 9: BEGINNER'S GUIDE & DOCUMENTATION -->
-    <!-- ========================================== -->
-    <section class="tab-pane" id="tab_docs">
-      <div class="content-header">
-        <div>
-          <h2>Beginner-Friendly S2SCAN Documentation & Master Guide</h2>
-          <p class="section-desc">
-            Explore the project in plain English: from the 2019 Starlink near-miss to detailed step-by-step
-            explanations of all algorithms, formulas, codebase walkthroughs, and exam defense guides.
-          </p>
-        </div>
-      </div>
-      <div id="docsViewer">
-        <!-- Dynamically rendered by app.js -->
-      </div>
-    </section>
-
-  </main>
+      </main>
+    </div>
+  </div>
 
   <script type="module" src="js/app.js"></script>
 </body>

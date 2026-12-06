@@ -6,28 +6,30 @@ import { S2SCANProtocolEngine, PROTOCOL_STAGES } from './negotiation-fsm.js';
 import { S2SCANGameTheory } from './game-theory.js';
 import { S2SCANCrypto } from './crypto-engine.js';
 import { SIMULATION_SCENARIOS } from './scenarios.js';
-import { VARIABLE_CATEGORIES, S2SCAN_VARIABLES } from './variables-data.js';
 import { DATASET_CATALOG } from './dataset-viewer.js';
 import { WhyVerificationSystem } from './why-verification.js';
 import { WhatInspectorSystem } from './what-inspector.js';
-import { PRJ_ACADEMIC_REPORT_HTML } from './prj-report.js';
-import { ACADEMIC_PAPER_SECTIONS } from './academic-paper.js';
-import { DOCS_CHAPTERS } from './docs-master.js';
-import { PresentationMode } from './presentation-mode.js';
 import { GlobeVisualizer } from './globe-visualizer.js';
 import { backendClient } from './backend-client.js';
 
 class S2SCANApp {
   constructor() {
     this.currentScenario = SIMULATION_SCENARIOS[0];
+    this.phase2Config = {
+      pObs: 0.5,
+      observedBurnB: false,
+      fallbackMode: 'safe_abort',
+      mutualBurnM: 1.0,
+      reputationB: 1.0
+    };
     this.protocolEngine = new S2SCANProtocolEngine(this.currentScenario);
+    this.protocolEngine.setPhase2Config(this.phase2Config);
     this.orbitVis = null;
     this.globeVis = null;
     this.activeTab = 'tab_simulator';
     this.coefficients = { ...S2SCANGameTheory.defaultCoefficients };
     this.whySystem = new WhyVerificationSystem();
     this.whatSystem = new WhatInspectorSystem();
-    this.presMode = new PresentationMode();
 
     this.init();
   }
@@ -38,15 +40,10 @@ class S2SCANApp {
     this.setupControls();
     this.setupScenarioSelector();
     this.renderStagesHeader();
-    this.renderPrjTab();
-    this.renderVariablesTable();
     this.renderGameTheoryStudio();
     this.renderCryptoInspector();
     this.renderDatasetsTab();
-    this.renderBackendMatrixTab();
     this.renderBenchmarksTab();
-    this.renderPaperTab();
-    this.renderDocsTab();
 
     // Init 2D Canvas & 3D Globe visualizers
     setTimeout(() => {
@@ -67,13 +64,13 @@ class S2SCANApp {
       const badge = document.getElementById('systemStatusText');
       if (badge) {
         if (status.isOnline) {
-          badge.innerHTML = `<span style="color: #00ff88; font-weight: 700;">🟢 PYTHON 3.12 ENGINE ACTIVE [PORT 8000] (${status.latencyMs}ms)</span>`;
+          badge.innerHTML = `<span style="color: #34d399; font-weight: 700;">PYTHON 3.12 ENGINE ACTIVE [PORT 8000] (${status.latencyMs}ms)</span>`;
           const pulse = document.querySelector('.pulse-dot');
-          if (pulse) pulse.style.backgroundColor = '#00ff88';
+          if (pulse) pulse.style.backgroundColor = '#10b981';
         } else {
-          badge.innerHTML = `<span style="color: #ffd60a; font-weight: 600;">🟡 OFFLINE FALLBACK MODE</span>`;
+          badge.innerHTML = `<span style="color: #fbbf24; font-weight: 600;">OFFLINE FALLBACK MODE</span>`;
           const pulse = document.querySelector('.pulse-dot');
-          if (pulse) pulse.style.backgroundColor = '#ffd60a';
+          if (pulse) pulse.style.backgroundColor = '#f59e0b';
         }
       }
     });
@@ -148,6 +145,11 @@ class S2SCANApp {
       }
     });
 
+    // Daylight / Night Theme Switcher
+    document.getElementById('btnThemeToggle')?.addEventListener('click', () => {
+      document.body.classList.toggle('night-theme');
+    });
+
     this.setupCockpitControls();
   }
 
@@ -201,7 +203,7 @@ class S2SCANApp {
       if (lbl) lbl.textContent = `${val}%`;
       if (this.currentScenario?.satA) {
         this.currentScenario.satA.fuelRemainingPct = val;
-        this.currentScenario.satA.fuelCategory = val < 20 ? 'CRITICAL' : (val < 40 ? 'LOW' : (val < 70 ? 'MED' : 'HIGH'));
+        this.currentScenario.satA.fuelCategory = val < (100 / 3) ? 'LOW' : (val < (200 / 3) ? 'MEDIUM' : 'HIGH');
       }
       this.renderSpacecraftShowcase();
       this.updateUI();
@@ -214,7 +216,7 @@ class S2SCANApp {
       if (lbl) lbl.textContent = `${val}%`;
       if (this.currentScenario?.satB) {
         this.currentScenario.satB.fuelRemainingPct = val;
-        this.currentScenario.satB.fuelCategory = val < 20 ? 'CRITICAL' : (val < 40 ? 'LOW' : (val < 70 ? 'MED' : 'HIGH'));
+        this.currentScenario.satB.fuelCategory = val < (100 / 3) ? 'LOW' : (val < (200 / 3) ? 'MEDIUM' : 'HIGH');
       }
       this.renderSpacecraftShowcase();
       this.updateUI();
@@ -267,6 +269,7 @@ class S2SCANApp {
         btn.classList.add('active');
         const dir = btn.getAttribute('data-dir');
         this.orbitVis?.setManeuverDirection(dir);
+        this.refreshSgp4Trajectory();
       });
     });
 
@@ -278,6 +281,59 @@ class S2SCANApp {
       const lbl = document.getElementById('lblDvVal');
       if (lbl) lbl.textContent = `${dv} m/s`;
       this.orbitVis?.setManeuverMagnitude(mag);
+      this.refreshSgp4Trajectory();
+    });
+
+    // 8b. Phase-2 BAA, Reputation & Safe-Abort Controls
+    document.getElementById('sliderPObs')?.addEventListener('input', e => {
+      const pObs = parseFloat(e.target.value);
+      this.phase2Config.pObs = pObs;
+      const lblP = document.getElementById('lblPObsVal');
+      const lblR = document.getElementById('lblROVal');
+      if (lblP) lblP.textContent = `${Math.round(pObs * 100)}%`;
+      if (lblR) lblR.textContent = `${(((1 - pObs) / 3) * 100).toFixed(1)}%`;
+      this.protocolEngine?.setPhase2Config(this.phase2Config);
+    });
+
+    document.getElementById('chkObservedBurnB')?.addEventListener('change', e => {
+      this.phase2Config.observedBurnB = !!e.target.checked;
+      this.protocolEngine?.setPhase2Config(this.phase2Config);
+    });
+
+    document.getElementById('sliderPeerReputation')?.addEventListener('input', e => {
+      const rep = parseFloat(e.target.value);
+      this.phase2Config.reputationB = rep;
+      const strikes = Math.min(5, Math.max(0, Math.round((1 - rep) * 5)));
+      const lblT = document.getElementById('lblPeerTrustVal');
+      const lblS = document.getElementById('lblPeerStrikes');
+      if (lblT) {
+        lblT.textContent = rep.toFixed(2);
+        lblT.style.color = strikes >= 5 ? '#ef4444' : (strikes >= 2 ? '#f59e0b' : '#22c55e');
+      }
+      if (lblS) lblS.textContent = `${strikes} / 5 strikes${strikes >= 5 ? ' (FLAGGED)' : ''}`;
+      if (this.currentScenario?.satB) this.currentScenario.satB.reputationScore = rep;
+      this.protocolEngine?.setPhase2Config(this.phase2Config);
+      this.renderGameTheoryStudio();
+      this.renderSpacecraftShowcase();
+    });
+
+    document.getElementById('selFallbackMode')?.addEventListener('change', e => {
+      this.phase2Config.fallbackMode = e.target.value;
+      this.protocolEngine?.setPhase2Config(this.phase2Config);
+    });
+
+    document.getElementById('sliderMutualBurnM')?.addEventListener('input', e => {
+      const m = parseFloat(e.target.value);
+      this.phase2Config.mutualBurnM = m;
+      const lblM = document.getElementById('lblMutualBurnM');
+      const lblC = document.getElementById('lblMutualCostMult');
+      if (lblM) lblM.textContent = `${m.toFixed(2)}×`;
+      if (lblC) {
+        const expText = m >= 1.0 ? '0% exploitable' : '50.0% exploitable';
+        lblC.textContent = `${(2 * m).toFixed(1)}× total, ${expText}`;
+        lblC.style.color = m >= 1.0 ? '#22c55e' : '#f59e0b';
+      }
+      this.protocolEngine?.setPhase2Config(this.phase2Config);
     });
 
     // 9. Manual Decision Override Actions
@@ -348,12 +404,7 @@ class S2SCANApp {
       }
     });
 
-    // 10. Presentation Mode Launcher
-    document.getElementById('btnLaunchPresentation')?.addEventListener('click', () => {
-      this.presMode.start();
-    });
-
-    // 11. 2D Radar vs 3D Globe Visualizer View Switcher
+    // 10. 2D Radar vs 3D Globe Visualizer View Switcher
     const btn2D = document.getElementById('btnViewRadar2D');
     const btn3D = document.getElementById('btnViewGlobe3D');
     const orbitCanvas = document.getElementById('orbitCanvas');
@@ -508,6 +559,7 @@ class S2SCANApp {
     }
 
     this.protocolEngine = new S2SCANProtocolEngine(scenario);
+    this.protocolEngine.setPhase2Config(this.phase2Config);
     this.protocolEngine.onUpdate(state => this.handleProtocolUpdate(state));
 
     if (this.orbitVis) {
@@ -524,7 +576,7 @@ class S2SCANApp {
     this.renderCryptoInspector();
     this.updateUI();
 
-    // Fetch authentic Python 3.12 calculations in background and update smoothly
+    // Fetch authentic Python 3.12 calculations + real SGP4+RK4 trajectory in background
     try {
       this.currentScenarioEval = await backendClient.evaluateScenario(scenario.id, scenario);
       this.renderSpacecraftShowcase();
@@ -532,6 +584,30 @@ class S2SCANApp {
       this.updateUI();
     } catch (err) {
       console.warn('Backend scenario evaluation error:', err);
+    }
+    this.refreshSgp4Trajectory();
+  }
+
+  async refreshSgp4Trajectory() {
+    if (!this.currentScenario) return;
+    try {
+      const mag = parseFloat(document.getElementById('sliderDvMagnitude')?.value || '1.0');
+      const dv = 0.32 * mag;
+      const dir = document.querySelector('.btn-seg.active')?.getAttribute('data-dir') || 'intrack';
+      const mover = this.orbitVis?.whoManeuvers || 'satA';
+      const traj = await backendClient.getSgp4Trajectory({
+        satAName: this.currentScenario.satA.satelliteId,
+        satBName: this.currentScenario.satB.satelliteId,
+        deltaVMps: dv,
+        burnDirection: dir,
+        mover,
+        tcaSeconds: this.currentScenario.tcaSeconds || 94.0,
+        missDistanceM: this.currentScenario.missDistanceMeters || 142.0
+      });
+      this.orbitVis?.setSgp4Trajectory(traj);
+      this.globeVis?.setSgp4Trajectory(traj);
+    } catch (err) {
+      console.warn('SGP4 trajectory stream fallback:', err);
     }
   }
 
@@ -583,10 +659,9 @@ class S2SCANApp {
     const badge = document.getElementById('protocolStatusBadge');
     if (badge) {
       if (pyTel && pyTel.nash_mover) {
-        badge.innerHTML = `STATUS: ${state.status} <span style="font-size: 10px; color: #00ff88; margin-left: 6px;">[⚡ PYTHON 3.12: ${pyTel.nash_mover}]</span>`;
+        badge.innerHTML = `STATUS: ${state.status} <span style="font-size: 10px; color: var(--accent-green); font-weight: 700; margin-left: 6px;">[PYTHON 3.12: ${pyTel.nash_mover}]</span>`;
       } else if (this.currentScenarioEval && this.currentScenarioEval.assigned_mover) {
-        const tColor = this.currentScenarioEval.threat_color || '#38bdf8';
-        badge.innerHTML = `STATUS: READY <span style="font-size: 10px; color: ${tColor}; margin-left: 6px;">[⚡ PYTHON 3.12: ${this.currentScenarioEval.assigned_mover}]</span>`;
+        badge.innerHTML = `STATUS: READY <span style="font-size: 10px; color: var(--accent-blue); font-weight: 700; margin-left: 6px;">[PYTHON 3.12: ${this.currentScenarioEval.assigned_mover}]</span>`;
       } else {
         badge.textContent = `STATUS: ${state.status}`;
       }
@@ -600,8 +675,8 @@ class S2SCANApp {
     const cardA = document.getElementById('cardSatA');
     const cardB = document.getElementById('cardSatB');
     if (cardA && cardB) {
-      cardA.innerHTML = this.renderSatCardContent(state.agentA, 'Satellite A (Initiator)', '#00e5ff', pyTel, 'A');
-      cardB.innerHTML = this.renderSatCardContent(state.agentB, 'Satellite B (Responder)', '#ff9500', pyTel, 'B');
+      cardA.innerHTML = this.renderSatCardContent(state.agentA, 'Satellite A (Initiator)', '#2563eb', pyTel, 'A');
+      cardB.innerHTML = this.renderSatCardContent(state.agentB, 'Satellite B (Responder)', '#ea580c', pyTel, 'B');
     }
 
     // 5. Update Conjunction Overview HUD
@@ -653,12 +728,12 @@ class S2SCANApp {
     };
 
     const getConstraint = (s, isSatB = false) => {
-      if (s.isCrewed) return '<div class="craft-constraint-pill" style="background: rgba(56, 189, 248, 0.2); color: #38bdf8; border: 1px solid #0284c7;">👨‍🚀 4 ASTRONAUTS ONBOARD (HUMAN SAFETY OVERRIDE: WEIGHT = ∞)</div>';
-      if (s.isDefunct || !s.hasPropulsion) return '<div class="craft-constraint-pill" style="background: rgba(239, 68, 68, 0.2); color: #f87171; border: 1px solid #ef4444;">⚠️ PASSIVE DEFECTIVE COLLISION HAZARD (UNILATERAL DUTY TO ACTIVE CRAFT)</div>';
-      if (s.isGEO) return '<div class="craft-constraint-pill" style="background: rgba(234, 179, 8, 0.2); color: #fde047; border: 1px solid #eab308;">🔒 ITU LICENSE LOCKED (±0.05° STATIONKEEPING BOX: WEIGHT = ∞)</div>';
-      if (s.isFormation) return '<div class="craft-constraint-pill" style="background: rgba(0, 229, 255, 0.15); color: #38bdf8; border: 1px solid rgba(0, 229, 255, 0.4);">🔗 3-SATELLITE SYNC FORMATION (3.4x DE-COUPLING RE-ACQUISITION PENALTY)</div>';
-      if (s.liesAboutFuel || (isSatB && sc.id === 'scen_byzantine_liar')) return '<div class="craft-constraint-pill" style="background: rgba(239, 68, 68, 0.2); color: #fca5a5; border: 1px solid #dc2626;">🚨 CRY-WOLF ADVERSARIAL ATTACK (SHA-256 ENCLAVE VERIFICATION TRAP)</div>';
-      return '<div class="craft-constraint-pill" style="background: rgba(16, 185, 129, 0.15); color: #34d399; border: 1px solid #10b981;">✓ FULL AUTONOMOUS MANEUVER CAPABILITY</div>';
+      if (s.isCrewed) return '<div class="craft-constraint-pill" style="background: #eff6ff; color: #1d4ed8; border: 1px solid #93c5fd;">4 ASTRONAUTS ONBOARD (HUMAN SAFETY OVERRIDE: WEIGHT = &infin;)</div>';
+      if (s.isDefunct || !s.hasPropulsion) return '<div class="craft-constraint-pill" style="background: #fef2f2; color: #b91c1c; border: 1px solid #fecaca;">PASSIVE DEFUNCT HAZARD (UNILATERAL DUTY TO ACTIVE CRAFT)</div>';
+      if (s.isGEO) return '<div class="craft-constraint-pill" style="background: #fffbeb; color: #b45309; border: 1px solid #fde68a;">ITU LICENSE LOCKED (&plusmn;0.05&deg; STATIONKEEPING: WEIGHT = &infin;)</div>';
+      if (s.isFormation) return '<div class="craft-constraint-pill" style="background: #eff6ff; color: #0369a1; border: 1px solid #bae6fd;">3-SATELLITE SYNC FORMATION (3.4x DE-COUPLING PENALTY)</div>';
+      if (s.liesAboutFuel || (isSatB && sc.id === 'scen_byzantine_liar')) return '<div class="craft-constraint-pill" style="background: #fef2f2; color: #b91c1c; border: 1px solid #fecaca;">ADVERSARIAL LIE TEST (SHA-256 + BAA ENCLAVE TRAP)</div>';
+      return '<div class="craft-constraint-pill" style="background: #ecfdf5; color: #047857; border: 1px solid #a7f3d0;">FULL AUTONOMOUS MANEUVER CAPABILITY</div>';
     };
 
     const calcCost = (s) => {
@@ -690,7 +765,7 @@ class S2SCANApp {
             <span class="showcase-subtitle">Bilateral Encounter Geometry, Spacecraft Specifications, and NASA Collision Risk Analysis</span>
           </div>
         </div>
-        <div class="showcase-threat-badge" style="background: ${threatColor}22; color: ${threatColor}; border: 1px solid ${threatColor};">
+        <div class="showcase-threat-badge" style="background: rgba(255, 255, 255, 0.12); color: #fde68a; border: 1px solid rgba(253, 230, 138, 0.45);">
           ${threatBadge}
         </div>
       </div>
@@ -703,14 +778,14 @@ class S2SCANApp {
               <span class="craft-operator">${satA.operatorId}</span>
               <div class="craft-name">${satA.satelliteId}</div>
             </div>
-            <span class="craft-badge-tag" style="background: rgba(0, 229, 255, 0.2); color: #00e5ff;">${satA.satClass}</span>
+            <span class="craft-badge-tag" style="background: #dbeafe; color: #1d4ed8;">${satA.satClass}</span>
           </div>
           <div class="craft-spec-row"><span class="spec-label">Bus Architecture:</span><span class="spec-val">${getPlatform(satA)}</span></div>
           <div class="craft-spec-row"><span class="spec-label">Propulsion System:</span><span class="spec-val">${getPropulsion(satA)}</span></div>
           <div class="craft-spec-row"><span class="spec-label">Orbital Regime:</span><span class="spec-val">${getAltitude(satA)}</span></div>
-          <div class="craft-spec-row"><span class="spec-label">Propellant Reserve:</span><span class="spec-val" style="color: ${satA.fuelRemainingPct < 25 ? '#ef4444' : '#10b981'}; font-weight: 700;">${satA.fuelRemainingPct}% (${satA.fuelCategory})</span></div>
+          <div class="craft-spec-row"><span class="spec-label">Propellant Reserve:</span><span class="spec-val" style="color: ${satA.fuelRemainingPct < 25 ? 'var(--accent-red)' : 'var(--accent-green)'}; font-weight: 700;">${satA.fuelRemainingPct}% (${satA.fuelCategory})</span></div>
           <div class="craft-spec-row"><span class="spec-label">Req. Delta-V:</span><span class="spec-val">${satA.deltaVRequired} m/s</span></div>
-          <div class="craft-spec-row"><span class="spec-label">Python GIM Cost:</span><span class="spec-val" style="color: #00e5ff; font-weight: 700;">${costA_text}</span></div>
+          <div class="craft-spec-row"><span class="spec-label">Python GIM Cost:</span><span class="spec-val" style="color: var(--accent-blue); font-weight: 700;">${costA_text}</span></div>
           ${getConstraint(satA, false)}
         </div>
 
@@ -722,12 +797,12 @@ class S2SCANApp {
             <button class="btn-what" id="whatPcShowcase" title="What is Collision Probability?">[WHAT]</button>
             <button class="btn-why" id="whyPcShowcase" title="Verify Pc Computation">[WHY]</button>
           </div>
-          <span class="hazard-miss-val">Miss Dist: <strong style="color: #f87171;">${sc.missDistanceMeters} m</strong></span>
+          <span class="hazard-miss-val">Miss Dist: <strong style="color: var(--accent-red);">${sc.missDistanceMeters} m</strong></span>
           <span class="hazard-ke-val">Rel Speed: ${sc.relativeSpeedKmS || 14.8} km/s</span>
-          <span class="hazard-ke-val" style="color: #fbbf24;">KE: ${ev ? ev.kinetic_energy_gj : 54.8} GJ (~${ev ? ev.tnt_equivalent_tons : 13.1}t TNT)</span>
+          <span class="hazard-ke-val" style="color: var(--accent-amber); font-weight: 700;">KE: ${ev ? ev.kinetic_energy_gj : 54.8} GJ (~${ev ? ev.tnt_equivalent_tons : 13.1}t TNT)</span>
           <div class="hazard-mover-summary">
             <strong>Nash Burn Mover:</strong><br>
-            <span style="color: #ffffff; font-weight: 800;">${assignedMover}</span>
+            <span style="color: var(--text-main); font-weight: 800;">${assignedMover}</span>
           </div>
         </div>
 
@@ -738,14 +813,14 @@ class S2SCANApp {
               <span class="craft-operator">${satB.operatorId}</span>
               <div class="craft-name">${satB.satelliteId}</div>
             </div>
-            <span class="craft-badge-tag" style="background: rgba(255, 149, 0, 0.2); color: #ff9500;">${satB.satClass}</span>
+            <span class="craft-badge-tag" style="background: #ffedd5; color: #c2410c;">${satB.satClass}</span>
           </div>
           <div class="craft-spec-row"><span class="spec-label">Bus Architecture:</span><span class="spec-val">${getPlatform(satB)}</span></div>
           <div class="craft-spec-row"><span class="spec-label">Propulsion System:</span><span class="spec-val">${getPropulsion(satB)}</span></div>
           <div class="craft-spec-row"><span class="spec-label">Orbital Regime:</span><span class="spec-val">${getAltitude(satB)}</span></div>
-          <div class="craft-spec-row"><span class="spec-label">Propellant Reserve:</span><span class="spec-val" style="color: ${satB.fuelRemainingPct < 25 ? '#ef4444' : '#10b981'}; font-weight: 700;">${satB.fuelRemainingPct}% (${satB.fuelCategory})</span></div>
+          <div class="craft-spec-row"><span class="spec-label">Propellant Reserve:</span><span class="spec-val" style="color: ${satB.fuelRemainingPct < 25 ? 'var(--accent-red)' : 'var(--accent-green)'}; font-weight: 700;">${satB.fuelRemainingPct}% (${satB.fuelCategory})</span></div>
           <div class="craft-spec-row"><span class="spec-label">Req. Delta-V:</span><span class="spec-val">${satB.deltaVRequired} m/s</span></div>
-          <div class="craft-spec-row"><span class="spec-label">Python GIM Cost:</span><span class="spec-val" style="color: #ff9500; font-weight: 700;">${costB_text}</span></div>
+          <div class="craft-spec-row"><span class="spec-label">Python GIM Cost:</span><span class="spec-val" style="color: var(--accent-amber); font-weight: 700;">${costB_text}</span></div>
           ${getConstraint(satB, true)}
         </div>
       </div>
@@ -775,7 +850,7 @@ class S2SCANApp {
       <div class="sat-metrics-grid">
         <div class="metric-box">
           <span class="m-label">Propellant Level</span>
-          <span class="m-val" style="color: ${sat.fuelRemainingPct < 25 ? '#ff453a' : '#00ff88'}">
+          <span class="m-val" style="color: ${sat.fuelRemainingPct < 25 ? 'var(--accent-red)' : 'var(--accent-green)'}">
             ${sat.fuelRemainingPct}% (${sat.fuelCategory})
           </span>
         </div>
@@ -792,14 +867,14 @@ class S2SCANApp {
           <span class="m-val">${sat.isGEO ? 'GEO (LOCKED)' : (sat.hasPropulsion ? 'MOBILE' : 'DEFUNCT')}</span>
         </div>
         ${costVal !== null && costVal !== undefined ? `
-          <div class="metric-box" style="grid-column: 1 / -1; background: rgba(0, 229, 255, 0.05); border: 1px solid rgba(0, 229, 255, 0.2); padding: 4px 8px; border-radius: 4px; display: flex; justify-content: space-between; align-items: center;">
-            <span class="m-label" style="color: #00e5ff; margin: 0;">⚡ Python GIM Cost Weight:</span>
-            <span class="m-val" style="color: #ffffff; font-weight: 700; font-size: 13px;">${typeof costVal === 'number' ? costVal.toFixed(3) : costVal}</span>
+          <div class="metric-box" style="grid-column: 1 / -1; background: var(--accent-blue-subtle); border: 1px solid var(--border-panel); padding: 6px 10px; border-radius: 6px; display: flex; flex-direction: row; justify-content: space-between; align-items: center;">
+            <span class="m-label" style="color: var(--accent-blue); margin: 0;">Python GIM Cost Weight:</span>
+            <span class="m-val" style="color: var(--text-main); font-weight: 700; font-size: 13px;">${typeof costVal === 'number' ? costVal.toFixed(3) : costVal}</span>
           </div>
         ` : ''}
         ${cryptoHash ? `
-          <div class="metric-box" style="grid-column: 1 / -1; background: rgba(0,0,0,0.3); padding: 4px 8px; border-radius: 4px; font-size: 10px; font-family: var(--font-mono); color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
-            <span style="color: ${satKey === 'A' ? '#00e5ff' : '#ff9500'}; font-weight: 700;">${satKey === 'A' ? 'Ed25519 Sig' : 'SHA-256 Commit'}:</span> ${cryptoHash}
+          <div class="metric-box" style="grid-column: 1 / -1; background: var(--bg-surface-2); padding: 5px 10px; border-radius: 6px; font-size: 10px; font-family: var(--font-mono); color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
+            <span style="color: ${satKey === 'A' ? 'var(--accent-blue)' : 'var(--accent-amber)'}; font-weight: 700;">${satKey === 'A' ? 'Ed25519 Sig' : 'SHA-256 Commit'}:</span> ${cryptoHash}
           </div>
         ` : ''}
       </div>
@@ -813,8 +888,16 @@ class S2SCANApp {
     if (logs.length === 0) {
       container.innerHTML = `
         <div class="empty-log-state">
-          <span class="icon">📡</span>
-          <p>No active message transmission. Click <strong>Step Next</strong> or <strong>Auto-Run</strong> to initiate the S2SCAN 6-stage negotiation protocol.</p>
+          <svg class="empty-sat-svg" width="46" height="46" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="9.5" y="9.5" width="5" height="5" rx="1"/>
+            <path d="M4 8l4 4-4 4-2-2 2-2-2-2 2-2z"/>
+            <path d="M20 8l-4 4 4 4 2-2-2-2 2-2-2-2z"/>
+            <path d="M12 5V2M12 22v-3"/>
+          </svg>
+          <div>
+            <p style="font-weight: 700; font-size: 13px; color: var(--text-main); margin-bottom: 4px;">No active message transmission.</p>
+            <p style="font-size: 12px; color: var(--text-secondary);">Click <strong>Step Protocol</strong> or <strong>Auto Run</strong> to initiate the S2SCAN 6-stage negotiation protocol.</p>
+          </div>
         </div>
       `;
       return;
@@ -840,82 +923,7 @@ class S2SCANApp {
     container.scrollTop = container.scrollHeight;
   }
 
-  // --- Tab: PRJ Academic Evaluation & Review (25 Marks Rubric) ---
-  renderPrjTab() {
-    const container = document.getElementById('prjViewer');
-    if (!container) return;
-    container.innerHTML = PRJ_ACADEMIC_REPORT_HTML;
-
-    // Attach What-Inspector listeners inside PRJ if any
-    container.querySelectorAll('.btn-what').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const term = btn.getAttribute('data-what') || 'nash_bargaining';
-        this.whatSystem.show(term, this.whySystem);
-      });
-    });
-  }
-
-  // --- Tab 2: 105+ Variables Database ---
-  renderVariablesTable() {
-    const catContainer = document.getElementById('varCategoriesList');
-    const tableBody = document.getElementById('varTableBody');
-    const searchInput = document.getElementById('varSearchInput');
-    if (!catContainer || !tableBody) return;
-
-    let selectedCat = 'ALL';
-
-    const renderCategories = () => {
-      catContainer.innerHTML = `
-        <button class="cat-pill ${selectedCat === 'ALL' ? 'active' : ''}" data-cat="ALL">
-          All Categories (105)
-        </button>
-        ${VARIABLE_CATEGORIES.map(c => `
-          <button class="cat-pill ${selectedCat === c.id ? 'active' : ''}" data-cat="${c.id}">
-            ${c.name} (${c.count})
-          </button>
-        `).join('')}
-      `;
-
-      catContainer.querySelectorAll('.cat-pill').forEach(btn => {
-        btn.addEventListener('click', () => {
-          selectedCat = btn.getAttribute('data-cat');
-          renderCategories();
-          filterAndRenderRows();
-        });
-      });
-    };
-
-    const filterAndRenderRows = () => {
-      const q = (searchInput?.value || '').toLowerCase();
-      const filtered = S2SCAN_VARIABLES.filter(v => {
-        const matchesCat = selectedCat === 'ALL' || v.cat === selectedCat;
-        const matchesQuery = !q || v.name.toLowerCase().includes(q) || v.why.toLowerCase().includes(q);
-        return matchesCat && matchesQuery;
-      });
-
-      tableBody.innerHTML = filtered.map(v => `
-        <tr>
-          <td><span class="var-id">#${v.id}</span></td>
-          <td>
-            <strong>${v.name}</strong>
-            <div class="var-why">${v.why}</div>
-          </td>
-          <td><code>${v.unit}</code></td>
-          <td><span class="val-sat-a">${v.satA_val}</span></td>
-          <td><span class="val-sat-b">${v.satB_val}</span></td>
-          <td><span class="influence-badge influence-${v.weightInfluence.toLowerCase()}">${v.weightInfluence}</span></td>
-        </tr>
-      `).join('');
-
-      document.getElementById('varRowCount').textContent = `Showing ${filtered.length} of ${S2SCAN_VARIABLES.length} variables`;
-    };
-
-    searchInput?.addEventListener('input', () => filterAndRenderRows());
-    renderCategories();
-    filterAndRenderRows();
-  }
-
-  // --- Tab 3: Game Theory & Negotiation Weights Studio ---
+  // --- Tab 2: Game Theory & Negotiation Weights Studio ---
   async renderGameTheoryStudio() {
     const container = document.getElementById('gameTheoryStudio');
     if (!container) return;
@@ -934,7 +942,14 @@ class S2SCANApp {
         isCrewedB: this.currentScenario.satB.isCrewed,
         isDefunctA: !this.currentScenario.satA.hasPropulsion,
         isDefunctB: !this.currentScenario.satB.hasPropulsion,
-        tcaSeconds: this.currentScenario.tcaSeconds
+        tcaSeconds: this.currentScenario.tcaSeconds,
+        alpha: this.coefficients.alpha,
+        beta: this.coefficients.beta,
+        gamma: this.coefficients.gamma,
+        delta: this.coefficients.delta,
+        eta: this.coefficients.eta,
+        reputationA: this.currentScenario.satA.reputationScore ?? 1.0,
+        reputationB: this.phase2Config?.reputationB ?? (this.currentScenario.satB.reputationScore ?? 1.0)
       });
     } catch (err) {
       console.warn('Game Theory solve API fallback', err);
@@ -942,18 +957,30 @@ class S2SCANApp {
 
     const sol = S2SCANGameTheory.solveBilateralNegotiation(
       this.currentScenario.satA,
-      this.currentScenario.satB,
+      { ...this.currentScenario.satB, reputationScore: this.phase2Config?.reputationB ?? 1.0 },
       this.coefficients
     );
 
     const winnerName = pyRes?.mover || sol.assignedMover;
-    const bannerClass = (winnerName === 'NEITHER_CAN_MOVE' || winnerName === 'NEITHER') ? 'banner-deadlock' : 'banner-winner';
+    const bannerClass = (winnerName === 'NEITHER_CAN_MOVE' || winnerName === 'NEITHER' || winnerName === 'ESCALATE_GROUND_OPS') ? 'banner-deadlock' : 'banner-winner';
+    const fmtCost = (val, local) => (typeof val === 'number' ? val.toFixed(4) : (val || (local.isInfinite ? '&infin;' : local.totalWeight)));
 
     container.innerHTML = `
       <div class="gt-grid">
         <div class="gt-panel config-panel">
-          <h3>Weighting Coefficients (Tuning Formula)</h3>
-          <p class="section-desc">Formula: W_i = α · (Δv / Δv_max) + β · (1 - Fuel / Fuel_max) + γ · (Priority / 10) + δ · Formation + ...</p>
+          <h3>Fairness Coefficients (Section 5.7.1 Formula)</h3>
+          <div class="math-formula-card">
+            <span class="math-tag">Multi-Attribute Operational Cost Function</span>
+            <div class="math-expr">
+              <i>W</i><sub><i>i</i></sub> =
+              &alpha;&middot;<span class="fn">cost</span><sub>move</sub>(&Delta;<i>v</i><sub><i>i</i></sub>)
+              + &beta;&middot;<i>w</i><sub>fuel</sub>(<span class="fn">cat</span><sub><i>i</i></sub>)
+              + &gamma;&middot;<span class="fn">priority</span><sub><i>i</i></sub>
+              + &delta;&middot;<span class="fn">formation</span><sub><i>i</i></sub>
+              + &eta;&middot;<span class="fn">recovery</span><sub><i>i</i></sub>
+              &minus; <span class="fn">penalty</span>(<span class="fn">rep</span><sub><i>i</i></sub>)
+            </div>
+          </div>
 
           <div class="slider-group">
             <label>Alpha (&alpha;) - Maneuver &Delta;v Required: <span id="valAlpha">${this.coefficients.alpha}</span></label>
@@ -976,13 +1003,13 @@ class S2SCANApp {
             <input type="range" min="0" max="1" step="0.05" value="${this.coefficients.eta}" data-coeff="eta">
           </div>
 
-          <div style="margin-top: 18px; padding: 12px; background: rgba(250, 204, 21, 0.08); border-left: 3px solid #facc15; border-radius: 0 6px 6px 0;">
-            <strong style="color: #facc15; font-size: 12px;">🔺 Option 4: 3-Way Conjunction Cluster Solver</strong>
-            <p style="font-size: 11px; color: var(--text-secondary); margin: 4px 0 8px 0;">
+          <div style="margin-top: 18px; padding: 12px 14px; background: var(--accent-amber-subtle); border-left: 3.5px solid var(--accent-amber); border-radius: 0 8px 8px 0;">
+            <strong style="color: var(--accent-amber); font-size: 12px;">3-Way Conjunction Cluster Solver</strong>
+            <p style="font-size: 11.5px; color: var(--text-secondary); margin: 4px 0 8px 0;">
               Resolves triangle encounters where maneuvering to avoid Sat B would cause a secondary crash with Sat C.
             </p>
             <button class="btn btn-warning btn-sm" id="btnGtLoad3Way">Load 3-Way Cluster Scenario</button>
-            <button class="btn-why" id="whyGt3Way">❓ Why 3-Way?</button>
+            <button class="btn-why" id="whyGt3Way">Why 3-Way?</button>
           </div>
         </div>
 
@@ -1005,57 +1032,63 @@ class S2SCANApp {
           <div class="weight-comparison-cards">
             <div class="w-card">
               <h4>${this.currentScenario.satA.satelliteId}</h4>
-              <div class="big-weight">${pyRes ? pyRes.cost_a.toFixed(2) : (sol.weightA.isInfinite ? '&infin;' : sol.weightA.totalWeight)}</div>
+              <div class="big-weight">${pyRes ? fmtCost(pyRes.cost_a, sol.weightA) : (sol.weightA.isInfinite ? '&infin;' : sol.weightA.totalWeight)}</div>
               <div class="breakdown-list">
                 ${sol.weightA.overrideReason ? `<div class="override-tag">${sol.weightA.overrideReason}</div>` : `
-                  <div>&Delta;v Term: ${sol.weightA.components.alphaCost}</div>
-                  <div>Fuel Depletion: ${sol.weightA.components.betaCost}</div>
+                  <div>Category <i>w</i><sub>fuel</sub>: ${pyRes?.fairness_a?.fuel_category || 'TIER'} (${pyRes?.fairness_a?.w_fuel ?? '-'})</div>
+                  <div>&Delta;<i>v</i> Term: ${sol.weightA.components.alphaCost}</div>
+                  <div>Fuel Scarcity: ${sol.weightA.components.betaCost}</div>
                   <div>Priority: ${sol.weightA.components.gammaCost}</div>
-                  <div>Formation: ${sol.weightA.components.deltaCost}</div>
                 `}
               </div>
             </div>
             <div class="w-card">
               <h4>${this.currentScenario.satB.satelliteId}</h4>
-              <div class="big-weight">${pyRes ? pyRes.cost_b.toFixed(2) : (sol.weightB.isInfinite ? '&infin;' : sol.weightB.totalWeight)}</div>
+              <div class="big-weight">${pyRes ? fmtCost(pyRes.cost_b, sol.weightB) : (sol.weightB.isInfinite ? '&infin;' : sol.weightB.totalWeight)}</div>
               <div class="breakdown-list">
                 ${sol.weightB.overrideReason ? `<div class="override-tag">${sol.weightB.overrideReason}</div>` : `
-                  <div>&Delta;v Term: ${sol.weightB.components.alphaCost}</div>
-                  <div>Fuel Depletion: ${sol.weightB.components.betaCost}</div>
-                  <div>Priority: ${sol.weightB.components.gammaCost}</div>
-                  <div>Formation: ${sol.weightB.components.deltaCost}</div>
+                  <div>Category <i>w</i><sub>fuel</sub>: ${pyRes?.fairness_b?.fuel_category || 'TIER'} (${pyRes?.fairness_b?.w_fuel ?? '-'})</div>
+                  <div>&Delta;<i>v</i> Term: ${sol.weightB.components.alphaCost}</div>
+                  <div>Fuel Scarcity: ${sol.weightB.components.betaCost}</div>
+                  <div>Rep. Penalty: &minus;${pyRes?.fairness_b?.rep_penalty ?? 0}</div>
                 `}
               </div>
             </div>
           </div>
 
           <!-- Live Python 3.12 Engine Verification Box -->
-          <div class="python-live-eval-box" style="margin-top: 14px; padding: 14px; background: rgba(0, 229, 255, 0.05); border: 1px solid rgba(0, 229, 255, 0.3); border-radius: 6px;">
-            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
-              <strong style="color: #00e5ff; font-size: 13px;">⚡ Python 3.12 FastAPI Live Solver (/api/game_theory/solve)</strong>
-              <span class="badge-success" id="pyGtLatencyBadge" style="font-size: 11px;">${pyRes ? `${pyRes.latencyMs} ms latency` : 'Offline Fallback'}</span>
+          <div class="python-live-eval-box" style="margin-top: 14px; padding: 14px; background: var(--bg-surface-2); border: 1px solid var(--border-panel); border-radius: 8px;">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
+              <strong style="color: var(--accent-blue); font-size: 12.5px;">Python 3.12 FastAPI Live Solver (/api/game_theory/solve)</strong>
+              <span class="badge-success" id="pyGtLatencyBadge" style="font-size: 10.5px;">${pyRes ? `${pyRes.latencyMs} ms latency` : 'Offline Fallback'}</span>
             </div>
             <div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; font-family: var(--font-mono); font-size: 12px; margin-bottom: 10px;">
-              <div style="background: rgba(0,0,0,0.3); padding: 6px 10px; border-radius: 4px;">
-                <span style="color: var(--text-muted); font-size: 10px; display: block;">COST SATELLITE A</span>
-                <span style="color: #00e5ff; font-weight: 700;">${pyRes ? pyRes.cost_a.toFixed(3) : sol.weightA.totalWeight}</span>
+              <div style="background: var(--bg-surface-1); border: 1px solid var(--border-subtle); padding: 7px 10px; border-radius: 6px;">
+                <span style="color: var(--text-muted); font-size: 10px; display: block;">WEIGHT <i>W</i><sub>A</sub></span>
+                <span style="color: var(--accent-blue); font-weight: 700;">${pyRes ? fmtCost(pyRes.cost_a, sol.weightA) : sol.weightA.totalWeight}</span>
               </div>
-              <div style="background: rgba(0,0,0,0.3); padding: 6px 10px; border-radius: 4px;">
-                <span style="color: var(--text-muted); font-size: 10px; display: block;">COST SATELLITE B</span>
-                <span style="color: #ff9500; font-weight: 700;">${pyRes ? pyRes.cost_b.toFixed(3) : sol.weightB.totalWeight}</span>
+              <div style="background: var(--bg-surface-1); border: 1px solid var(--border-subtle); padding: 7px 10px; border-radius: 6px;">
+                <span style="color: var(--text-muted); font-size: 10px; display: block;">WEIGHT <i>W</i><sub>B</sub></span>
+                <span style="color: var(--accent-amber); font-weight: 700;">${pyRes ? fmtCost(pyRes.cost_b, sol.weightB) : sol.weightB.totalWeight}</span>
               </div>
-              <div style="background: rgba(0,0,0,0.3); padding: 6px 10px; border-radius: 4px;">
+              <div style="background: var(--bg-surface-1); border: 1px solid var(--border-subtle); padding: 7px 10px; border-radius: 6px;">
                 <span style="color: var(--text-muted); font-size: 10px; display: block;">NASH PRODUCT</span>
-                <span style="color: #4ade80; font-weight: 700;">${pyRes ? pyRes.nash_product.toFixed(4) : '97.8678'}</span>
+                <span style="color: var(--accent-green); font-weight: 700;">${pyRes && typeof pyRes.nash_product === 'number' ? pyRes.nash_product.toFixed(4) : '97.8678'}</span>
               </div>
-              <div style="background: rgba(0,0,0,0.3); padding: 6px 10px; border-radius: 4px;">
-                <span style="color: var(--text-muted); font-size: 10px; display: block;">URGENCY D(t)</span>
-                <span style="color: #facc15; font-weight: 700;">${pyRes ? (pyRes.discount_factor_d_t * 100).toFixed(2) + '%' : '82.71%'}</span>
+              <div style="background: var(--bg-surface-1); border: 1px solid var(--border-subtle); padding: 7px 10px; border-radius: 6px;">
+                <span style="color: var(--text-muted); font-size: 10px; display: block;">URGENCY <i>D</i>(<i>t</i>)</span>
+                <span style="color: var(--accent-gold); font-weight: 700;">${pyRes && typeof pyRes.discount_factor_d_t === 'number' ? (pyRes.discount_factor_d_t * 100).toFixed(2) + '%' : '82.71%'}</span>
               </div>
             </div>
-            <div style="font-size: 12px; color: var(--text-secondary); line-height: 1.4;">
+            <div style="font-size: 12px; color: var(--text-secondary); line-height: 1.45;">
               <strong>Python Engine Rationale:</strong> ${pyRes ? pyRes.explanation : 'Evaluated via Python S2SCANGIMEngine.'}
             </div>
+            ${pyRes?.registry_attestation_b ? `
+              <div style="margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--border-panel); font-size: 11px; color: var(--text-secondary);">
+                <strong>ITU Registry Attestation (Sec. 6.4):</strong> <span class="badge-success">${pyRes.registry_attestation_b.reason}</span>
+                <code style="margin-left:6px; color: var(--text-muted);">Sig: ${pyRes.registry_attestation_b.signature_preview || 'Ed25519'}</code>
+              </div>
+            ` : ''}
           </div>
 
           <div class="fairness-index-box" style="margin-top: 14px;">
@@ -1138,7 +1171,7 @@ class S2SCANApp {
           </div>
           <div class="crypto-item">
             <label>Anti-Replay Mechanism:</label>
-            <span>Cryptographic Nonce Pair (N_A || N_B) with GPS-synchronized UTC timestamp window (&plusmn;300ms)</span>
+            <span class="math-expr" style="font-size: 12.5px;">Cryptographic Nonce Pair (<i>N</i><sub>A</sub> &#8741; <i>N</i><sub>B</sub>) with GPS-synchronized UTC window (&plusmn;300 ms)</span>
           </div>
         </div>
 
@@ -1164,7 +1197,11 @@ class S2SCANApp {
           </div>
           <div class="crypto-item">
             <label>Verification Proof Rule:</label>
-            <span>SHA256(FuelCategory || Salt) == CommitmentHash</span>
+            <div class="math-formula-card" style="margin: 4px 0 0 0; padding: 8px 12px;">
+              <span class="math-expr" style="font-size: 13.5px;">
+                <span class="fn">SHA-256</span>(<i>cat</i><sub>fuel</sub> &#8741; <i>salt</i>) &equiv; <i>H</i><sub>commit</sub>
+              </span>
+            </div>
           </div>
         </div>
 
@@ -1190,41 +1227,57 @@ class S2SCANApp {
         <div class="crypto-card tamper-test-card">
           <div class="crypto-card-head">
             <span class="icon">⚠️</span>
-            <h4>Adversarial Integrity & Lying Detection</h4>
+            <h4>Behavioral Admissibility &amp; Integrity Audit</h4>
           </div>
-          <p>What happens if a rogue satellite operator lies about its fuel category to avoid maneuvering?</p>
+          <p>Tests whether a pre-commit <strong>LOW</strong> claim from a high-fuel craft (85%) is caught by Behavioral Admissibility (observed HIGH burn) vs escaping inside <em>Residual Lie Space R(O)</em> when unobserved.</p>
           <div class="tamper-box">
-            <div class="t-row">Satellite B Internal State: <strong>HIGH (85%)</strong></div>
-            <div class="t-row">Satellite B Fraudulent Claim: <strong style="color: #ff453a">CRITICAL</strong></div>
-            <div class="t-row">Verification Status: <strong style="color: #ff453a">HASH_MISMATCH_ABORT (Byzantine Caught!)</strong></div>
+            <div class="t-row">True Internal Propellant: <strong>HIGH (85%)</strong></div>
+            <div class="t-row">Strategic Claim in Envelope: <strong style="color: var(--accent-amber);">LOW</strong></div>
+            <div class="t-row">
+              <label style="display:inline-flex; align-items:center; gap:6px; cursor:pointer;">
+                <input type="checkbox" id="chkCryptoObsBurn" checked> Independent SSN Observation (Lower Bound = HIGH)
+              </label>
+            </div>
           </div>
           <button class="btn-tamper-run" id="btnRunTamperTest">Run Byzantine Test in Simulator</button>
           
-          <!-- Live Python Ed25519 Verification Trigger -->
-          <button class="btn-tamper-run" id="btnRunPythonCryptoAudit" style="margin-top: 8px; background: rgba(0, 229, 255, 0.2); border-color: #00e5ff; color: #00e5ff;">
-            ⚡ Execute Live Python Ed25519 & Commit-Reveal Audit (/api/crypto/verify)
+          <!-- Live Python Ed25519 + BAA Verification Trigger -->
+          <button class="btn-tamper-run" id="btnRunPythonCryptoAudit" style="margin-top: 8px; background: var(--accent-blue); border-color: var(--accent-blue); color: #ffffff;">
+            Execute Live Python Ed25519 + BAA Audit (/api/crypto/verify)
           </button>
           <div id="pyCryptoAuditResult" style="margin-top: 10px;"></div>
         </div>
 
-        <!-- Option 2: Live Dual-Process UDP Socket Telemetry -->
-        <div class="crypto-card p2p-trace-card" style="grid-column: 1 / -1; margin-top: 10px;">
-          <div class="crypto-card-head" style="display: flex; justify-content: space-between; align-items: center;">
+        <!-- Option 2: Live Dual-Process UDP Socket Telemetry + Safe-Abort Injection -->
+        <div class="crypto-card p2p-trace-card" style="grid-column: 1 / -1; margin-top: 6px;">
+          <div class="crypto-card-head" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
             <div style="display: flex; align-items: center; gap: 8px;">
-              <span class="icon">🔴</span>
-              <h4>Live Dual-Process UDP Socket Telemetry (Port 9001 ↔ Port 9002)</h4>
+              <h4>Live Dual-Process UDP Socket Telemetry &amp; Safe-Abort Link Simulator</h4>
             </div>
-            <div style="display: flex; gap: 8px; align-items: center;">
-              <button id="btnTriggerLiveSockets" class="btn btn-primary btn-sm" style="padding: 3px 10px; font-size: 11px;">
-                ⚡ FIRE UDP LOOPBACK NODES NOW
+            <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
+              <label style="font-size:11px; color: var(--text-secondary);">Drop Rate: <strong id="lblUdpDropVal">0%</strong>
+                <input type="range" id="sliderUdpDropRate" min="0" max="1" step="0.1" value="0" style="width:75px; vertical-align:middle;">
+              </label>
+              <select id="selUdpDropStage" class="cockpit-select" style="width: auto; font-size: 11px; padding: 4px 8px;">
+                <option value="">No Forced Stage Drop</option>
+                <option value="3">Force Drop at Stage 3 (Pre-Commit)</option>
+                <option value="4">Force Drop at Stage 4 (Committed)</option>
+                <option value="5">Force Drop at Stage 5 (Dual-Signed)</option>
+              </select>
+              <select id="selUdpFallbackMode" class="cockpit-select" style="width: auto; font-size: 11px; padding: 4px 8px;">
+                <option value="safe_abort">Fixed Safe-Abort (m=1.0)</option>
+                <option value="inclination">Legacy Inclination (50.2% Loophole)</option>
+              </select>
+              <button id="btnTriggerLiveSockets" class="btn btn-primary btn-sm" style="padding: 5px 12px; font-size: 11px;">
+                FIRE UDP LOOPBACK NODES NOW
               </button>
               <span class="badge-success" id="p2pStatusBadge">Active UDP Daemon</span>
             </div>
           </div>
           <p style="font-size: 12px; color: var(--text-secondary); margin: 6px 0 12px 0;">
-            Authentic packet trace generated by <code>backend/p2p_socket_node.py</code> over local UDP loopback sockets using 128-byte CCSDS binary space frames.
+            Authentic binary CCSDS packets generated by <code>backend/p2p_socket_node.py</code> over UDP loopback sockets: Stage 3 sends sealed SHA-256 commitments only; dropped links trigger <code>backend/safe_abort.py</code>.
           </p>
-          <div class="p2p-log-terminal" id="p2pTraceContainer" style="background: #060913; border: 1px solid rgba(0, 240, 255, 0.2); border-radius: 6px; padding: 12px; max-height: 220px; overflow-y: auto; font-family: var(--font-mono); font-size: 11px;">
+          <div class="p2p-log-terminal" id="p2pTraceContainer" style="background: var(--bg-surface-2); border: 1px solid var(--border-panel); border-radius: 8px; padding: 12px; max-height: 240px; overflow-y: auto; font-family: var(--font-mono); font-size: 11px;">
             <div style="color: var(--text-muted);">Fetching live socket datagram trace from backend...</div>
           </div>
         </div>
@@ -1246,24 +1299,32 @@ class S2SCANApp {
       this.whatSystem.show('crypto_commitment', this.whySystem);
     });
 
-    // Live Python Crypto Verification Audit Button
+    // Live Python Crypto + BAA Verification Audit Button
     document.getElementById('btnRunPythonCryptoAudit')?.addEventListener('click', async () => {
       const resDiv = document.getElementById('pyCryptoAuditResult');
-      if (resDiv) resDiv.innerHTML = '<span style="color:#00e5ff; font-size: 11px;">Calling Python FastAPI /api/crypto/verify...</span>';
+      const obsChecked = !!document.getElementById('chkCryptoObsBurn')?.checked;
+      if (resDiv) resDiv.innerHTML = '<span style="color: var(--accent-blue); font-size: 11px;">Calling Python FastAPI /api/crypto/verify...</span>';
       try {
-        const res = await backendClient.verifyCrypto({ category: this.currentScenario.satA.fuelCategory });
+        const res = await backendClient.verifyCrypto({
+          category: 'LOW',
+          trueFuelPct: 85.0,
+          observedLowerBound: obsChecked ? 'HIGH' : null,
+          pObs: this.phase2Config?.pObs ?? 0.5
+        });
+        const caught = res.baa_admissible === false;
         if (resDiv) {
           resDiv.innerHTML = `
-            <div style="background: rgba(0, 229, 255, 0.08); border: 1px solid #00e5ff; border-radius: 4px; padding: 8px 10px; font-family: var(--font-mono); font-size: 11px; margin-top: 6px;">
-              <div style="color: #00ff88; font-weight: 700;">✓ PYTHON Ed25519 CRYPTO VERIFIED (${res.latencyMs}ms)</div>
-              <div style="margin-top: 4px; word-break: break-all;"><strong style="color:#00e5ff">Ed25519 Sig:</strong> <code>${res.ed25519_signature.substring(0, 48)}...</code></div>
-              <div style="margin-top: 2px;"><strong style="color:#facc15">SHA-256 Hash:</strong> <code>0x${res.commitment_hash}</code></div>
-              <div style="margin-top: 2px; color: var(--text-secondary); font-size: 10px;">${res.engine}</div>
+            <div style="background: ${caught ? 'var(--accent-red-subtle)' : 'var(--accent-amber-subtle)'}; border: 1px solid ${caught ? 'var(--accent-red)' : 'var(--accent-amber)'}; border-radius: 6px; padding: 10px 12px; font-family: var(--font-mono); font-size: 11px; margin-top: 8px; color: var(--text-main);">
+              <div style="color: ${caught ? 'var(--accent-red)' : 'var(--accent-amber)'}; font-weight: 700;">${caught ? '✓ BAA CAUGHT DISHONEST LOW CLAIM' : '⚠ UNOBSERVED LIE IN RESIDUAL LIE SPACE R(O)'} (${res.latencyMs}ms)</div>
+              <div style="margin-top: 4px;"><strong>Verdict:</strong> <code>${res.audit_verdict}</code> | <strong>Hash Match:</strong> ${res.hash_matched} | <strong>Observed LB:</strong> ${res.observed_lower_bound || 'NONE'}</div>
+              <div style="margin-top: 2px;"><strong>Pedersen + Fiat-Shamir ZKP:</strong> <span style="color:${res.zkp_range_proof?.verified_cryptographically ? 'var(--accent-green)' : 'var(--accent-red)'}; font-weight: 700;">${res.zkp_range_proof?.verified_cryptographically ? 'VERIFIED CRYPTOGRAPHICALLY (RFC-2409 1024-bit)' : 'FAILED'}</span> | <code>${res.zkp_range_proof?.proof_signature || ''}</code></div>
+              <div style="margin-top: 2px; word-break: break-all;"><strong>Ed25519 Sig:</strong> <code>${res.ed25519_signature.substring(0, 44)}...</code></div>
+              <div style="margin-top: 2px; word-break: break-all;"><strong>SHA-256 Commit:</strong> <code>0x${res.commitment_hash.substring(0, 40)}...</code></div>
             </div>
           `;
         }
       } catch (e) {
-        if (resDiv) resDiv.innerHTML = `<span style="color:#ff453a; font-size: 11px;">Python Error: ${e.message}</span>`;
+        if (resDiv) resDiv.innerHTML = `<span style="color: var(--accent-red); font-size: 11px;">Python Error: ${e.message}</span>`;
       }
     });
 
@@ -1272,26 +1333,44 @@ class S2SCANApp {
       const p2pCont = document.getElementById('p2pTraceContainer');
       if (p2pCont && logs) {
         p2pCont.innerHTML = logs.map(log => `
-          <div style="padding: 3px 0; border-bottom: 1px solid rgba(255,255,255,0.04); display: flex; gap: 10px;">
+          <div style="padding: 4px 0; border-bottom: 1px solid var(--border-subtle); display: flex; gap: 10px; align-items: baseline;">
             <span style="color: var(--accent-cyan); min-width: 85px;">${log.timestamp || '00:00:00'}</span>
-            <span style="color: ${log.node === 'NODE_A' ? '#00e5ff' : '#ff9500'}; font-weight: 700; min-width: 120px;">[${log.satellite || 'SAT'}:${log.port || 'UDP'}]</span>
-            <span style="color: ${log.event && log.event.startsWith('TX') ? '#4ade80' : (log.event && log.event.startsWith('RX') ? '#facc15' : '#ffffff')}; min-width: 180px;">${log.event || 'PACKET'}</span>
+            <span style="color: ${log.node === 'NODE_A' ? 'var(--accent-blue)' : 'var(--accent-amber)'}; font-weight: 700; min-width: 120px;">[${log.satellite || 'SAT'}:${log.port || 'UDP'}]</span>
+            <span style="color: ${log.event && log.event.startsWith('TX') ? 'var(--accent-green)' : (log.event && (log.event.startsWith('DROP') || log.event === 'SAFE_ABORT') ? 'var(--accent-red)' : (log.event && log.event.startsWith('RX') ? 'var(--accent-amber)' : 'var(--text-main)'))}; font-weight: 700; min-width: 180px;">${log.event || 'PACKET'}</span>
             <span style="color: var(--text-secondary); flex: 1;">${log.message || ''}</span>
-            ${log.hex_preview ? `<code style="color: #64748b; font-size: 10px;">${log.hex_preview}</code>` : ''}
+            ${log.hex_preview ? `<code style="color: var(--text-muted); font-size: 10px;">${log.hex_preview}</code>` : ''}
           </div>
         `).join('');
       }
     };
 
+    document.getElementById('sliderUdpDropRate')?.addEventListener('input', e => {
+      const lbl = document.getElementById('lblUdpDropVal');
+      if (lbl) lbl.textContent = `${Math.round(parseFloat(e.target.value) * 100)}%`;
+    });
+
     // Live Socket Trigger Button
     document.getElementById('btnTriggerLiveSockets')?.addEventListener('click', async () => {
       const p2pCont = document.getElementById('p2pTraceContainer');
-      if (p2pCont) p2pCont.innerHTML = '<span style="color:#00e5ff;">Spawning Python UDP sockets on :9001 and :9002...</span>';
+      const dropRate = parseFloat(document.getElementById('sliderUdpDropRate')?.value || '0');
+      const dropStageRaw = document.getElementById('selUdpDropStage')?.value || '';
+      const fallbackMode = document.getElementById('selUdpFallbackMode')?.value || 'safe_abort';
+      if (p2pCont) p2pCont.innerHTML = '<span style="color:#00e5ff;">Running Python UDP loopback nodes...</span>';
       try {
-        const sockRes = await backendClient.runSocketExchange(3);
+        const sockRes = await backendClient.runSocketExchange({
+          dropRate,
+          dropStage: dropStageRaw ? parseInt(dropStageRaw, 10) : null,
+          fallbackMode,
+          mutualBurnM: this.phase2Config?.mutualBurnM ?? 1.0,
+          observedBurnB: this.phase2Config?.observedBurnB ?? false,
+          pObs: this.phase2Config?.pObs ?? 0.5
+        });
         renderSocketTrace(sockRes.datagrams || sockRes.trace);
         const badge = document.getElementById('p2pStatusBadge');
-        if (badge) badge.textContent = `${sockRes.packet_count || 12} UDP Datagrams Exchanged (${sockRes.latencyMs}ms)`;
+        if (badge) {
+          const saInfo = sockRes.safe_abort?.triggered ? ` | ${sockRes.safe_abort.case_id} (${sockRes.safe_abort.total_cost_vs_honest}× cost)` : ' | Stage-3 Sealed: ✓';
+          badge.textContent = `${sockRes.packet_count || 0} frames, ${sockRes.frames_dropped || 0} dropped${saInfo} (${sockRes.latencyMs}ms)`;
+        }
       } catch (e) {
         if (p2pCont) p2pCont.innerHTML = `<span style="color:#ff453a;">Socket execution fallback: ${e.message}</span>`;
       }
@@ -1328,15 +1407,15 @@ class S2SCANApp {
       const conjData = await backendClient.getOrbitalConjunctions();
       if (conjData && conjData.events) {
         realEvents = conjData.events.map(ev => ({
-          id: ev.event_id || ev.id,
+          id: ev.conjunction_id || ev.event_id || ev.id,
           satA: ev.sat_a_name || ev.satA,
           satB: ev.sat_b_name || ev.satB,
           tca: ev.tca_utc || ev.tca,
           miss_m: parseFloat(ev.miss_distance_m || ev.miss_m || '0').toFixed(1),
           v_rel: parseFloat(ev.relative_velocity_km_s || ev.v_rel || '0').toFixed(2),
-          altA: ev.sat_a_alt_km || ev.altA || '550',
-          altB: ev.sat_b_alt_km || ev.altB || '552',
-          pc: ev.collision_probability_foster || ev.pc || '1.24e-05',
+          altA: ev.sat_a_altitude_km || ev.sat_a_alt_km || ev.altA || '550',
+          altB: ev.sat_b_altitude_km || ev.sat_b_alt_km || ev.altB || '552',
+          pc: ev.estimated_pc || ev.collision_probability_foster || ev.pc || '1.24e-05',
           severity: ev.severity || 'WARNING'
         }));
       }
@@ -1370,24 +1449,24 @@ class S2SCANApp {
 
     container.innerHTML = `
       <!-- Live Python Pipeline Status Banner -->
-      <div class="card" style="margin-bottom: 20px; border-left: 4px solid #00e5ff; background: rgba(0, 229, 255, 0.05);">
-        <div class="card-header" style="padding-bottom: 0;">
+      <div class="card" style="margin-bottom: 18px;">
+        <div class="card-header">
           <div>
-            <span class="card-title" style="color: #00e5ff;">🟢 Python 3.12 Astrodynamics Pipeline Linked (/api/orbital/conjunctions)</span>
+            <span class="card-title">Python 3.12 Astrodynamics Pipeline Linked (/api/orbital/conjunctions)</span>
             <span class="card-subtitle">Live CelesTrak Starlink ephemerides propagated via SGP4 (Simplified General Perturbations-4)</span>
           </div>
-          <span class="badge-success">${realEvents.length > 0 ? `${realEvents.length} Real Conjunctions Loaded from Python` : 'Python Backend Active'}</span>
+          <span class="badge-success">${realEvents.length > 0 ? `${realEvents.length} Real Conjunctions Loaded` : 'Python Backend Active'}</span>
         </div>
-        <p style="font-size: 12px; color: var(--text-secondary); padding: 12px 18px 18px 18px; margin: 0;">
+        <p style="font-size: 12.5px; color: var(--text-secondary); padding: 14px 18px; margin: 0;">
           The Python backend (<code>backend/orbital_pipeline.py</code>) ingested active Starlink Two-Line Element (TLE) sets,
           computed pairwise orbital distances across satellite pairs using SGP4 numerical ephemerides, and calculated Foster 1992 collision risk Pc.
         </p>
       </div>
 
       ${realEvents.length > 0 ? `
-        <div class="dataset-records-panel" style="margin-bottom: 24px;">
+        <div class="dataset-records-panel" style="margin-bottom: 22px;">
           <h3>Authentic Space Conjunctions from CelesTrak SGP4 (${realEvents.length} Events)</h3>
-          <p class="section-desc">Click "Load into Sim" on any authentic orbital close approach to run the S2SCAN negotiation protocol live.</p>
+          <p class="section-desc" style="margin-bottom: 12px;">Click "Load into Sim" on any authentic orbital close approach to run the S2SCAN negotiation protocol live.</p>
 
           <div class="table-container">
             <table class="data-table">
@@ -1407,14 +1486,14 @@ class S2SCANApp {
                 ${realEvents.slice(0, 10).map((ev, i) => `
                   <tr>
                     <td><code>${ev.id}</code></td>
-                    <td><strong style="color: #00e5ff">${ev.satA}</strong> <span style="font-size: 10px; color: var(--text-muted);">(${ev.altA} km)</span></td>
-                    <td><strong style="color: #ff9500">${ev.satB}</strong> <span style="font-size: 10px; color: var(--text-muted);">(${ev.altB} km)</span></td>
+                    <td><strong style="color: var(--accent-blue)">${ev.satA}</strong> <span style="font-size: 10px; color: var(--text-muted);">(${ev.altA} km)</span></td>
+                    <td><strong style="color: var(--accent-amber)">${ev.satB}</strong> <span style="font-size: 10px; color: var(--text-muted);">(${ev.altB} km)</span></td>
                     <td><span style="font-family: var(--font-mono); font-size: 11px;">${ev.tca}</span></td>
-                    <td><strong style="color: ${parseFloat(ev.miss_m) < 10000 ? '#ff453a' : '#ffd60a'}">${parseFloat(ev.miss_m).toLocaleString()} m</strong></td>
+                    <td><strong style="color: ${parseFloat(ev.miss_m) < 10000 ? 'var(--accent-red)' : 'var(--accent-amber)'}">${parseFloat(ev.miss_m).toLocaleString()} m</strong></td>
                     <td><code>${ev.v_rel} km/s</code></td>
                     <td><span class="badge-${ev.severity === 'WARNING' ? 'danger' : 'warning'}">${ev.severity}</span></td>
                     <td>
-                      <button class="btn-load-sgp4 btn-sm" data-idx="${i}" style="background: rgba(0, 229, 255, 0.15); border: 1px solid #00e5ff; color: #00e5ff; border-radius: 4px; padding: 3px 8px; cursor: pointer;">
+                      <button class="btn-load-sgp4 btn-load-record" data-idx="${i}">
                         Load into Sim
                       </button>
                     </td>
@@ -1486,16 +1565,20 @@ class S2SCANApp {
           this.currentScenario.satA.satelliteId = ev.satA;
           this.currentScenario.satB.satelliteId = ev.satB;
           this.currentScenario.missDistanceMeters = parseFloat(ev.miss_m);
+          this.currentScenario.relativeSpeedKmS = parseFloat(ev.v_rel);
           this.currentScenario.relativeSpeedKmPerSec = parseFloat(ev.v_rel);
+          this.currentScenario.pcValue = String(ev.pc);
           this.currentScenario.name = `Real SGP4: ${ev.satA} vs ${ev.satB}`;
           
           if (this.orbitVis) {
             this.orbitVis.setScenario(this.currentScenario);
             this.orbitVis.setManeuverExecuted(false);
           }
+          if (this.globeVis) {
+            this.globeVis.setScenario(this.currentScenario);
+          }
           this.updateUI();
           this.switchTab('tab_simulator');
-          alert(`Loaded Real CelesTrak SGP4 Event: ${ev.satA} vs ${ev.satB} (Miss: ${ev.miss_m}m). Ready in Simulator!`);
         }
       });
     });
@@ -1512,340 +1595,184 @@ class S2SCANApp {
     });
   }
 
-  // --- Tab 6: Frontend vs Backend Architecture Matrix ---
-  async renderBackendMatrixTab() {
-    const container = document.getElementById('backendMatrixTab');
+  // --- Tab 5: Chapter 6 Phase-2 Research Benchmarks (200,000 Trials + Live Verification) ---
+  async renderBenchmarksTab(forceRegenerate = false) {
+    const container = document.getElementById('benchmarksViewer');
     if (!container) return;
 
-    let status = null;
+    container.innerHTML = `<div style="padding: 30px; color: var(--accent-blue); font-family: var(--font-mono);">Loading 200,000-trial deterministic simulation outputs from Python backend...</div>`;
+
+    let data = null;
     try {
-      status = await backendClient.checkStatus();
+      const payload = await backendClient.getResearchBenchmarks(forceRegenerate);
+      data = payload?.benchmarks;
     } catch (err) {
-      console.warn('Status check failed', err);
+      container.innerHTML = `<div style="padding: 20px; color: #ef4444;">Failed to load research benchmarks: ${err.message}</div>`;
+      return;
     }
+    if (!data) return;
 
-    const sInfo = status?.serverInfo;
+    let activeFigure = this._activeResearchFig || 'fig4';
+    const figMap = {
+      fig4: { src: 'assets/figure4_baa_results.png', title: 'Figure 4: Behavioral Admissibility Attestation (BAA) & Deterrence (Sec. 6.1)', cap: `Naive fraudulent offload drops linearly from ${data.a1_baa.naive[0].baa_offload_pct}% to 0.0% as <i>p</i><sub>obs</sub> reaches 1.0, while BAA lie detection rises to 100% (no axis clipping) and rational deterrence eliminates lying at <i>p</i><sub>obs</sub> &ge; 0.50.` },
+      fig5: { src: 'assets/figure5_reputation_attrition.png', title: 'Figure 5: Repeated-Encounter Fuel-Draining Defense (Sec. 6.5, Table 8)', cap: `Across 2,000 satellites &times; 120 encounters, an unguarded victim drains to 0.0% in 100% of runs. With BAA + Strikes (5 strikes), victim propellant preservation rises to ${data.b2_reputation.table8_reputation[1].victim_fuel_remaining_pct}%&ndash;${data.b2_reputation.table8_reputation[4].victim_fuel_remaining_pct}%.` },
+      fig6: { src: 'assets/figure6_strategic_sensitivity.png', title: 'Figure 6: Dual Strategic Mis-Allocation & Parameter Sensitivity (Tables 4 & 5)', cap: `When both agents act strategically, mis-allocation falls from ${data.harden.table4_both_strategic[0].misallocation_pct}% to 0.0%. Across 5 diverse threshold and cost configurations at <i>p</i><sub>obs</sub> = 0.5, error holds tightly within ${data.harden.sensitivity_min_pct}%&ndash;${data.harden.sensitivity_max_pct}%.` },
+      fig7: { src: 'assets/figure7_fallback_tradeoff.png', title: 'Figure 7: State-Dependent Safe-Abort vs Inclination Loophole (Sec. 6.3, Table 6)', cap: `Naive inclination fallback creates a ${data.a3_safe_abort.legacy_inclination_profitable_pct}% exploitable drop loophole. Committed-state fallback closes it to 0.0%; pre-commit requires mutual burn <i>m</i> = 1.0 (2.0&times; total cost) to reach 0.0% breakdown gain.` },
+      fig8: { src: 'assets/figure8_manipulability_bound.png', title: 'Figure 8: Attested Fairness Formula Manipulability Bound (Sec. 6.4, Table 7)', cap: `Replacing 100% manipulable unattested inputs with registry-attested terms plus BAA pins remaining manipulability strictly within Residual Lie Space <i>R</i>(<i>O</i>), falling from ${data.a2_manipulability.table7_manipulability[0].manipulability_pct}% to 0.0%.` }
+    };
 
-    container.innerHTML = `
-      <div class="matrix-overview">
-        <div class="matrix-banner" style="border-left: 4px solid #00ff88; background: rgba(0, 255, 136, 0.05);">
-          <div style="display: flex; justify-content: space-between; align-items: center;">
+    const a1N = data.a1_baa.naive;
+    const a1R = data.a1_baa.rational;
+    const t4 = data.harden.table4_both_strategic;
+    const t5 = data.harden.table5_sensitivity;
+    const t6 = data.a3_safe_abort.table6_mutual_burn;
+    const t7 = data.a2_manipulability.table7_manipulability;
+    const t8 = data.b2_reputation.table8_reputation;
+    const t9 = data.table9_summary;
+
+    const render = () => {
+      const fig = figMap[activeFigure] || figMap.fig4;
+      const cacheBust = forceRegenerate ? `?v=${Date.now()}` : '';
+      container.innerHTML = `
+        <div class="benchmarks-dashboard">
+
+          <!-- Live Phase-2 Top KPI Cards -->
+          <div class="kpi-grid">
+            <div class="kpi-card kpi-success">
+              <span class="kpi-label">Behavioral Admissibility (N = ${data.trials_per_experiment.toLocaleString()})</span>
+              <div class="kpi-val">${a1N[0].baa_offload_pct}% &rarr; 0.0%</div>
+              <span class="kpi-sub">Rational lying hits 0.0% at p_obs &ge; 0.50 (seed ${data.seeds.a1})</span>
+            </div>
+            <div class="kpi-card kpi-cyan">
+              <span class="kpi-label">Safe-Abort Fallback Loophole</span>
+              <div class="kpi-val">${data.a3_safe_abort.legacy_inclination_profitable_pct}% &rarr; ${data.a3_safe_abort.committed_state_profitable_pct}%</div>
+              <span class="kpi-sub">Pre-commit m=1.0: 0.0% gain at 2.0&times; cost (Table 6)</span>
+            </div>
+            <div class="kpi-card kpi-warning">
+              <span class="kpi-label">Sensitivity Band (5 Configs @ p=0.5)</span>
+              <div class="kpi-val">${data.harden.sensitivity_min_pct}% – ${data.harden.sensitivity_max_pct}%</div>
+              <span class="kpi-sub">Tightly within report 17–20% envelope (Table 5)</span>
+            </div>
+            <div class="kpi-card kpi-purple">
+              <span class="kpi-label">Victim Fuel Saved (${data.reputation_runs.toLocaleString()}&times;${data.reputation_horizon})</span>
+              <div class="kpi-val">${t8[1].victim_fuel_remaining_pct}% – ${t8[4].victim_fuel_remaining_pct}%</div>
+              <span class="kpi-sub">vs 0.0% unguarded (flagged in 6.2–25.0 turns, Table 8)</span>
+            </div>
+          </div>
+
+          <!-- Action Bar: Live Re-Run & Section 5.9 Verification -->
+          <div class="card" style="padding: 14px 18px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
             <div>
-              <h3 style="color: #00ff88; margin: 0 0 4px 0;">🟢 Python 3.12 Backend Architecture & Telemetry Bridge</h3>
-              <p style="margin: 0; color: var(--text-secondary); font-size: 13px;">
-                FastAPI REST service running on <strong>http://localhost:8000</strong>. Connecting browser UI directly to Python <code>S2SCANGIMEngine</code>, <code>SGP4 Ephemeris Propagator</code>, and <code>Native Cryptography</code>.
-              </p>
+              <strong style="color: var(--accent-navy); font-size:13.5px;">Live Software-to-Report Synchronization</strong>
+              <span style="display:block; font-size:12px; color:var(--text-secondary);">Seeds: A1=${data.seeds.a1}, Harden=${data.seeds.harden}, SafeAbort=${data.seeds.a3}, Manip=${data.seeds.a2}, Rep=${data.seeds.b2} (Zero wall-clock timestamp variance)</span>
             </div>
-            <button id="btnPingAllEndpoints" class="btn btn-primary" style="padding: 6px 14px; font-size: 12px;">
-              ⚡ PING ALL PYTHON ENDPOINTS
-            </button>
-          </div>
-        </div>
-
-        <div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin: 20px 0;">
-          <div class="card" style="padding: 12px; background: rgba(0, 229, 255, 0.05); border: 1px solid rgba(0, 229, 255, 0.2);">
-            <span style="font-size: 10px; color: var(--text-muted); display: block;">SERVER RUNTIME</span>
-            <strong style="color: #00e5ff; font-size: 14px;">${sInfo ? sInfo.runtime : 'FastAPI + Uvicorn'}</strong>
-            <span style="font-size: 11px; color: #4ade80; display: block; margin-top: 4px;">Status: ${status?.isOnline ? 'ONLINE' : 'FALLBACK'}</span>
-          </div>
-          <div class="card" style="padding: 12px; background: rgba(0, 229, 255, 0.05); border: 1px solid rgba(0, 229, 255, 0.2);">
-            <span style="font-size: 10px; color: var(--text-muted); display: block;">PYTHON ENGINE</span>
-            <strong style="color: #ffffff; font-size: 14px;">Python ${sInfo ? sInfo.python_version : '3.12.2'}</strong>
-            <span style="font-size: 11px; color: var(--text-secondary); display: block; margin-top: 4px;">Round-trip: ${status?.latencyMs || 0} ms</span>
-          </div>
-          <div class="card" style="padding: 12px; background: rgba(0, 229, 255, 0.05); border: 1px solid rgba(0, 229, 255, 0.2);">
-            <span style="font-size: 10px; color: var(--text-muted); display: block;">ORBITAL SGP4 CATALOG</span>
-            <strong style="color: #ff9500; font-size: 14px;">${sInfo ? sInfo.conjunction_catalog_size : 24} Real Close Approaches</strong>
-            <span style="font-size: 11px; color: var(--text-secondary); display: block; margin-top: 4px;">CelesTrak Starlink TLEs</span>
-          </div>
-          <div class="card" style="padding: 12px; background: rgba(0, 229, 255, 0.05); border: 1px solid rgba(0, 229, 255, 0.2);">
-            <span style="font-size: 10px; color: var(--text-muted); display: block;">ACTIVE PROTOCOL SCENARIOS</span>
-            <strong style="color: #facc15; font-size: 14px;">${sInfo ? sInfo.active_scenarios_count : 5} Dynamic Agents</strong>
-            <span style="font-size: 11px; color: var(--text-secondary); display: block; margin-top: 4px;">SatelliteAgent Objects</span>
-          </div>
-        </div>
-
-        <div class="matrix-comparison-grid">
-          <!-- Active Python Modules Grid -->
-          <div class="matrix-column client-col" style="flex: 1;">
-            <div class="col-head">
-              <span class="badge-col" style="background: rgba(0, 255, 136, 0.2); color: #00ff88;">OPERATIONAL IN PYTHON BACKEND</span>
-              <h4>Python Engine Daemon Services</h4>
+            <div style="display:flex; gap:10px; flex-wrap:wrap;">
+              <button class="btn btn-primary btn-sm" id="btnRerunBenchmarks">Re-Run 200k Simulation &amp; Regenerate Charts</button>
+              <button class="btn btn-cyan btn-sm" id="btnRunVerificationSuite">Run Section 5.9 SHA-256 Verification</button>
             </div>
-            <ul class="matrix-list">
-              <li><span class="check" style="color: #00ff88">✓</span> <strong>SGP4 Astrodynamics Propagator:</strong> <code>backend/orbital_pipeline.py</code> running SGP4 over CelesTrak TLEs to generate real conjunction events.</li>
-              <li><span class="check" style="color: #00ff88">✓</span> <strong>Asymmetric Nash Bargaining Engine:</strong> <code>backend/game_theory_engine.py</code> solving multi-attribute cost functions and Rubinstein deadline discounting.</li>
-              <li><span class="check" style="color: #00ff88">✓</span> <strong>Cryptographic Commit-Reveal & Ed25519:</strong> <code>backend/anti_cheat_crypto.py</code> generating real SHA-256 commitments and verifying Ed25519 signatures.</li>
-              <li><span class="check" style="color: #00ff88">✓</span> <strong>Decentralized P2P UDP Sockets:</strong> <code>backend/p2p_socket_node.py</code> exchanging physical 128-byte CCSDS binary packets between ports 9001 and 9002.</li>
-              <li><span class="check" style="color: #00ff88">✓</span> <strong>CCSDS Space Packet Codec:</strong> <code>backend/packet_codec.py</code> binary framing with CRC-32 integrity validation.</li>
-              <li><span class="check" style="color: #00ff88">✓</span> <strong>Monte Carlo Batch Experiment Suite:</strong> <code>backend/monte_carlo_engine.py</code> executing 1,000 automated conjunction runs across message drop rates.</li>
-              <li><span class="check" style="color: #00ff88">✓</span> <strong>FastAPI Telemetry Bridge:</strong> <code>backend/server.py</code> streaming live JSON flight updates directly to this frontend dashboard.</li>
-            </ul>
+          </div>
+          <div id="sec59VerificationBox"></div>
+
+          <!-- Matplotlib Result Charts (Generated Directly From JSON) -->
+          <div class="card figure-gallery-card">
+            <div class="card-header" style="flex-wrap:wrap; gap:10px;">
+              <div>
+                <span class="card-title">Report Figures 4–8 (Live Matplotlib Plots from Computed Simulation Data)</span>
+                <span class="card-subtitle">${fig.title}</span>
+              </div>
+              <div class="fig-tab-group">
+                <button class="btn-fig-tab ${activeFigure === 'fig4' ? 'active' : ''}" data-fig="fig4">Figure 4: BAA &amp; Deterrence</button>
+                <button class="btn-fig-tab ${activeFigure === 'fig5' ? 'active' : ''}" data-fig="fig5">Figure 5: Reputation Attrition</button>
+                <button class="btn-fig-tab ${activeFigure === 'fig6' ? 'active' : ''}" data-fig="fig6">Figure 6: Tables 4 &amp; 5</button>
+                <button class="btn-fig-tab ${activeFigure === 'fig7' ? 'active' : ''}" data-fig="fig7">Figure 7: Table 6 Safe-Abort</button>
+                <button class="btn-fig-tab ${activeFigure === 'fig8' ? 'active' : ''}" data-fig="fig8">Figure 8: Table 7 Formula</button>
+              </div>
+            </div>
+            <div class="figure-content-wrapper">
+              <div class="figure-display-box">
+                <img src="${fig.src}${cacheBust}" alt="${fig.title}" class="research-fig-img">
+                <div class="fig-caption-box">
+                  <h4>${fig.title}</h4>
+                  <p>${fig.cap}</p>
+                </div>
+              </div>
+            </div>
           </div>
 
-          <!-- Active Endpoints Table -->
-          <div class="matrix-column backend-col" style="flex: 1.2;">
-            <div class="col-head">
-              <span class="badge-col" style="background: rgba(0, 229, 255, 0.2); color: #00e5ff;">LIVE REST TELEMETRY ENDPOINTS</span>
-              <h4>FastAPI Service Registry (Port 8000)</h4>
-            </div>
-            
-            <div id="endpointStatusContainer" style="padding: 10px 0;">
-              <table style="width: 100%; border-collapse: collapse; font-family: var(--font-mono); font-size: 11px;">
-                <thead>
-                  <tr style="border-bottom: 1px solid rgba(255,255,255,0.1); color: var(--text-muted); text-align: left;">
-                    <th style="padding: 6px;">METHOD</th>
-                    <th style="padding: 6px;">PATH</th>
-                    <th style="padding: 6px;">MODULE LINK</th>
-                    <th style="padding: 6px;">STATUS</th>
-                  </tr>
-                </thead>
+          <!-- Table 9: Evaluation Summary -->
+          <div class="card" style="margin-top: 18px;">
+            <div class="card-header"><span class="card-title">Table 9: Evaluation Summary — Baseline vs Proposed Mechanism (Generated Live)</span></div>
+            <div class="table-container">
+              <table class="data-table">
+                <thead><tr><th>Objective</th><th>Without Proposed Mechanism</th><th>With Proposed Mechanism</th></tr></thead>
                 <tbody>
-                  <tr style="border-bottom: 1px solid rgba(255,255,255,0.04);">
-                    <td style="padding: 6px; color: #4ade80;">GET</td>
-                    <td style="padding: 6px; color: #ffffff;"><code>/api/status</code></td>
-                    <td style="padding: 6px; color: var(--text-muted);">System Health & Modules</td>
-                    <td style="padding: 6px;"><span class="badge-success">200 OK</span></td>
-                  </tr>
-                  <tr style="border-bottom: 1px solid rgba(255,255,255,0.04);">
-                    <td style="padding: 6px; color: #00e5ff;">POST</td>
-                    <td style="padding: 6px; color: #ffffff;"><code>/api/protocol/step</code></td>
-                    <td style="padding: 6px; color: var(--text-muted);">6-Stage FSM Protocol Stepper</td>
-                    <td style="padding: 6px;"><span class="badge-success">200 OK</span></td>
-                  </tr>
-                  <tr style="border-bottom: 1px solid rgba(255,255,255,0.04);">
-                    <td style="padding: 6px; color: #00e5ff;">POST</td>
-                    <td style="padding: 6px; color: #ffffff;"><code>/api/game_theory/solve</code></td>
-                    <td style="padding: 6px; color: var(--text-muted);">S2SCANGIMEngine Solver</td>
-                    <td style="padding: 6px;"><span class="badge-success">200 OK</span></td>
-                  </tr>
-                  <tr style="border-bottom: 1px solid rgba(255,255,255,0.04);">
-                    <td style="padding: 6px; color: #00e5ff;">POST</td>
-                    <td style="padding: 6px; color: #ffffff;"><code>/api/crypto/verify</code></td>
-                    <td style="padding: 6px; color: var(--text-muted);">Ed25519 & Anti-Cheat Audit</td>
-                    <td style="padding: 6px;"><span class="badge-success">200 OK</span></td>
-                  </tr>
-                  <tr style="border-bottom: 1px solid rgba(255,255,255,0.04);">
-                    <td style="padding: 6px; color: #00e5ff;">POST</td>
-                    <td style="padding: 6px; color: #ffffff;"><code>/api/socket/run_exchange</code></td>
-                    <td style="padding: 6px; color: var(--text-muted);">UDP Nodes :9001 ↔ :9002</td>
-                    <td style="padding: 6px;"><span class="badge-success">200 OK</span></td>
-                  </tr>
-                  <tr style="border-bottom: 1px solid rgba(255,255,255,0.04);">
-                    <td style="padding: 6px; color: #4ade80;">GET</td>
-                    <td style="padding: 6px; color: #ffffff;"><code>/api/orbital/conjunctions</code></td>
-                    <td style="padding: 6px; color: var(--text-muted);">SGP4 Real Space Encounters</td>
-                    <td style="padding: 6px;"><span class="badge-success">200 OK</span></td>
-                  </tr>
-                  <tr style="border-bottom: 1px solid rgba(255,255,255,0.04);">
-                    <td style="padding: 6px; color: #4ade80;">GET</td>
-                    <td style="padding: 6px; color: #ffffff;"><code>/api/benchmarks/summary</code></td>
-                    <td style="padding: 6px; color: var(--text-muted);">1,000 Monte Carlo Trials</td>
-                    <td style="padding: 6px;"><span class="badge-success">200 OK</span></td>
-                  </tr>
+                  ${t9.map(r => `<tr><td><strong>${r.objective}</strong></td><td style="color: var(--accent-red); font-weight: 600;">${r.without_mechanism}</td><td style="color: var(--accent-green); font-weight: 700;">${r.with_mechanism}</td></tr>`).join('')}
                 </tbody>
               </table>
             </div>
           </div>
-        </div>
 
-        <div class="backend-roadmap-box" style="margin-top: 20px;">
-          <h4>Python Backend Verification & Source Files</h4>
-          <p>
-            You can inspect the active backend implementation directly in <code>backend/server.py</code>, 
-            <code>backend/game_theory_engine.py</code>, <code>backend/anti_cheat_crypto.py</code>, and <code>backend/orbital_pipeline.py</code>.
-            All flight metrics displayed on this dashboard are generated live through these Python modules.
-          </p>
-        </div>
-      </div>
-    `;
-
-    // Interactive Ping Test for All Endpoints
-    document.getElementById('btnPingAllEndpoints')?.addEventListener('click', async () => {
-      const btn = document.getElementById('btnPingAllEndpoints');
-      if (btn) btn.textContent = 'Pinging...';
-      const t0 = performance.now();
-      try {
-        await Promise.all([
-          backendClient.checkStatus(),
-          backendClient.solveGameTheory({ deltaV: 0.45, fuelA: 75, fuelB: 25 }),
-          backendClient.verifyCrypto({ category: 'HIGH' }),
-          backendClient.getOrbitalConjunctions(),
-          backendClient.getBenchmarksSummary()
-        ]);
-        const elapsed = Math.round(performance.now() - t0);
-        if (btn) btn.textContent = `✓ All Endpoints Healthy (${elapsed}ms)`;
-        setTimeout(() => {
-          if (btn) btn.textContent = '⚡ PING ALL PYTHON ENDPOINTS';
-        }, 3000);
-      } catch (e) {
-        if (btn) btn.textContent = `Ping Failed: ${e.message}`;
-      }
-    });
-  }
-
-  // --- Tab 7: Phase 4 Monte Carlo Benchmarks (1,000 Runs) ---
-  renderBenchmarksTab() {
-    const container = document.getElementById('benchmarksViewer');
-    if (!container) return;
-
-    let activeFigure = 'fig1';
-
-    const render = () => {
-      container.innerHTML = `
-        <div class="benchmarks-dashboard">
-          
-          <!-- Top KPI Statistics Grid -->
-          <div class="kpi-grid">
-            <div class="kpi-card kpi-success">
-              <span class="kpi-label">S2SCAN Collision Avoidance Rate</span>
-              <div class="kpi-val">100.0%</div>
-              <span class="kpi-sub">1,000 of 1,000 encounters safely resolved</span>
-            </div>
-            <div class="kpi-card kpi-cyan">
-              <span class="kpi-label">Median Decision Latency</span>
-              <div class="kpi-val">0.260 s</div>
-              <span class="kpi-sub">P95 = 1.624 s (vs 900.0 s Ground Email)</span>
-            </div>
-            <div class="kpi-card kpi-warning">
-              <span class="kpi-label">Hard Constraint Violations Prevented</span>
-              <div class="kpi-val">172 Errors</div>
-              <span class="kpi-sub">53 GEO slots, 21 debris, 17 crewed craft saved</span>
-            </div>
-            <div class="kpi-card kpi-purple">
-              <span class="kpi-label">Packet Loss Resilience (0-30%)</span>
-              <div class="kpi-val">100.0% Safe</div>
-              <span class="kpi-sub">Zero unhandled deadlocks across 350 sweep trials</span>
-            </div>
-          </div>
-
-          <!-- Scientific Figures Gallery -->
-          <div class="card figure-gallery-card">
-            <div class="card-header">
-              <div>
-                <span class="card-title">Scientific Research Visualizations (Matplotlib 300-DPI Output)</span>
-                <span class="card-subtitle">Generated directly from 1,000 Monte Carlo simulation trials</span>
-              </div>
-              <div class="fig-tab-group">
-                <button class="btn-fig-tab ${activeFigure === 'fig1' ? 'active' : ''}" data-fig="fig1">Figure 1: Latency CDF</button>
-                <button class="btn-fig-tab ${activeFigure === 'fig2' ? 'active' : ''}" data-fig="fig2">Figure 2: Safety Comparison</button>
-                <button class="btn-fig-tab ${activeFigure === 'fig3' ? 'active' : ''}" data-fig="fig3">Figure 3: Packet Loss Reliability</button>
-              </div>
-            </div>
-
-            <div class="figure-content-wrapper">
-              ${activeFigure === 'fig1' ? `
-                <div class="figure-display-box">
-                  <img src="assets/figure1_latency_cdf.png" alt="Figure 1: Cumulative Distribution Function of Latency" class="research-fig-img">
-                  <div class="fig-caption-box">
-                    <h4>Figure 1 Interpretation (Section 4.1):</h4>
-                    <p>The Cumulative Distribution Function (CDF) demonstrates that <strong>95% of bilateral negotiations converge within 1.624 seconds</strong>, and the median negotiation time is <strong>0.260 seconds</strong>. In contrast, current ground-mediated manual coordination requires a 15-minute (900 second) baseline response window, demonstrating an acceleration of <strong>3,400×</strong>.</p>
-                  </div>
-                </div>
-              ` : ''}
-
-              ${activeFigure === 'fig2' ? `
-                <div class="figure-display-box">
-                  <img src="assets/figure2_safety_comparison.png" alt="Figure 2: Collision Avoidance Safety Comparison" class="research-fig-img">
-                  <div class="fig-caption-box">
-                    <h4>Figure 2 Interpretation (Section 4.2):</h4>
-                    <p>Comparison of overall collision avoidance safety across 1,000 randomized encounters: <strong>S2SCAN achieved 100.0% safety</strong>. Baseline 1 (Random Selection) failed in <strong>9.1% of trials</strong> by illegally burdening geostationary slots or unpropulsive debris. Baseline 2 (Ground-Mediated) failed in <strong>46.1% of trials</strong> because the conjunction time horizon was inside the human response window.</p>
-                  </div>
-                </div>
-              ` : ''}
-
-              ${activeFigure === 'fig3' ? `
-                <div class="figure-display-box">
-                  <img src="assets/figure3_packet_loss_reliability.png" alt="Figure 3: Packet Loss vs Reliability Curve" class="research-fig-img">
-                  <div class="fig-caption-box">
-                    <h4>Figure 3 Interpretation (Section 4.3):</h4>
-                    <p>Reliability curve across physical crosslink packet loss from 0% to 30%. At 0% loss, 100% of encounters converge on the cooperative Nash Bargaining solution. As loss climbs to 30%, consensus agreements drop to 71.3%, but the remaining 28.7% cleanly execute <strong>Tier 3 (Local Autonomous Avoidance Burns)</strong>, maintaining <strong>100.0% total collision avoidance safety</strong>.</p>
-                  </div>
-                </div>
-              ` : ''}
-            </div>
-          </div>
-
-          <!-- Summary Benchmark Metrics Table -->
-          <div class="benchmark-tables-grid">
+          <!-- Tables 4, 5, 6, 7, 8 Grid -->
+          <div class="benchmark-tables-grid" style="margin-top: 18px;">
             <div class="card">
-              <div class="card-header">
-                <span class="card-title">Empirical Benchmark Summary (1,000 Conjunction Runs)</span>
-              </div>
+              <div class="card-header"><span class="card-title">Table 4: Mis-Allocation When Both Satellites Are Strategic</span></div>
               <div class="table-container">
                 <table class="data-table">
-                  <thead>
-                    <tr>
-                      <th>Policy Model</th>
-                      <th>Safety Rate</th>
-                      <th>Median Latency</th>
-                      <th>P95 Latency</th>
-                      <th>Constraint Violations</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    <tr>
-                      <td><strong style="color: #00e5ff">S2SCAN (Autonomous Protocol)</strong></td>
-                      <td><span class="badge-success">100.0% (1,000/1,000)</span></td>
-                      <td><code>0.260 s</code></td>
-                      <td><code>1.624 s</code></td>
-                      <td><span class="badge-success">0 Violations</span></td>
-                    </tr>
-                    <tr>
-                      <td><strong>Baseline 1 (Random Assignment)</strong></td>
-                      <td><span style="color: #ff9500">90.9% (909/1,000)</span></td>
-                      <td><code>0.050 s</code></td>
-                      <td><code>0.050 s</code></td>
-                      <td><span class="influence-critical">172 Violations</span></td>
-                    </tr>
-                    <tr>
-                      <td><strong>Baseline 2 (Ground-Mediated Email)</strong></td>
-                      <td><span class="influence-critical">53.9% (539/1,000)</span></td>
-                      <td><code>900.000 s</code></td>
-                      <td><code>900.000 s</code></td>
-                      <td><span class="influence-critical">461 Timeouts</span></td>
-                    </tr>
-                  </tbody>
+                  <thead><tr><th><i>p</i><sub>obs</sub></th><th>Mis-Allocation (%)</th><th>95% Wilson CI</th></tr></thead>
+                  <tbody>${t4.map(r => `<tr><td><code>${r.p_obs.toFixed(1)}</code></td><td><strong>${r.misallocation_pct.toFixed(2)}%</strong></td><td>[${r.ci95_low_pct.toFixed(2)}%, ${r.ci95_high_pct.toFixed(2)}%]</td></tr>`).join('')}</tbody>
                 </table>
               </div>
             </div>
 
             <div class="card">
-              <div class="card-header">
-                <span class="card-title">Random Assignment Failure Breakdown</span>
-                <span class="influence-critical">172 Critical Mistakes</span>
-              </div>
+              <div class="card-header"><span class="card-title">Table 5: Parameter Sensitivity (<i>p</i><sub>obs</sub> = 0.5)</span></div>
               <div class="table-container">
                 <table class="data-table">
-                  <thead>
-                    <tr>
-                      <th>Failure Type</th>
-                      <th>Incidents</th>
-                      <th>Real-World Physical Impact</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    <tr>
-                      <td><strong>Depleted Fuel Craft Burdened</strong></td>
-                      <td>81 trials</td>
-                      <td>Forces near-empty satellites into fuel bankruptcy</td>
-                    </tr>
-                    <tr>
-                      <td><strong>GEO ITU Slot License Breaches</strong></td>
-                      <td>53 trials</td>
-                      <td>Violates UN international telecommunication spectrum treaties</td>
-                    </tr>
-                    <tr>
-                      <td><strong>Non-Maneuverable / Debris Assigned</strong></td>
-                      <td>21 trials</td>
-                      <td>Dead bus has 0 thrusters; guarantees a collision</td>
-                    </tr>
-                    <tr>
-                      <td><strong>Crewed Spacecraft Burdened</strong></td>
-                      <td>17 trials</td>
-                      <td>Uncrewed payload fails to yield to astronaut vehicle</td>
-                    </tr>
-                  </tbody>
+                  <thead><tr><th>Configuration</th><th>Thresholds / Weights</th><th>Mis-Alloc (%)</th></tr></thead>
+                  <tbody>${t5.map(r => `<tr><td><strong>${r.configuration}</strong></td><td><code>${r.thresholds_used}</code></td><td><span class="badge-success">${r.misallocation_pct.toFixed(2)}%</span></td></tr>`).join('')}</tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-header"><span class="card-title">Table 6: Pre-Commit Mutual Burn m vs Incentive Safety</span></div>
+              <div class="table-container">
+                <table class="data-table">
+                  <thead><tr><th>Mutual Burn m</th><th>Prefer Breakdown</th><th>Total Fuel Cost</th></tr></thead>
+                  <tbody>${t6.map(r => `<tr><td><code>${r.mutual_burn_m.toFixed(1)}</code></td><td style="color:${r.incentive_safe ? 'var(--accent-green)' : 'var(--accent-amber)'};"><strong>${r.prefer_breakdown_pct.toFixed(2)}%</strong></td><td>${r.cost_label}</td></tr>`).join('')}</tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-header"><span class="card-title">Table 7: Fairness Formula Manipulability (vs 100% Unattested)</span></div>
+              <div class="table-container">
+                <table class="data-table">
+                  <thead><tr><th><i>p</i><sub>obs</sub></th><th>Attested Manipulability</th><th>95% Wilson CI</th></tr></thead>
+                  <tbody>${t7.map(r => `<tr><td><code>${r.p_obs.toFixed(1)}</code></td><td><strong>${r.manipulability_pct.toFixed(2)}%</strong></td><td>[${r.ci95_low_pct.toFixed(2)}%, ${r.ci95_high_pct.toFixed(2)}%]</td></tr>`).join('')}</tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          <!-- Table 8 + Rational BAA Sweep -->
+          <div class="benchmark-tables-grid" style="margin-top: 18px;">
+            <div class="card">
+              <div class="card-header"><span class="card-title">Table 8: Fuel-Draining Defense Across Observation Richness</span></div>
+              <div class="table-container">
+                <table class="data-table">
+                  <thead><tr><th><i>p</i><sub>obs</sub></th><th>Fuel Left (%)</th><th>Mean Encounters to Flag</th><th>Depleted Runs</th></tr></thead>
+                  <tbody>${t8.map(r => `<tr><td><code>${r.label}</code></td><td><strong style="color:${r.reputation_enabled ? 'var(--accent-green)' : 'var(--accent-red)'}">${r.victim_fuel_remaining_pct.toFixed(1)}%</strong></td><td>${r.mean_encounters_until_flagged ?? 'Never flagged'}</td><td>${r.victim_depleted_pct.toFixed(1)}%</td></tr>`).join('')}</tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-header"><span class="card-title">Section 6.1: Rational Attacker Deterrence Threshold (A1)</span></div>
+              <div class="table-container">
+                <table class="data-table">
+                  <thead><tr><th><i>p</i><sub>obs</sub></th><th>Rational Decision</th><th>Fraudulent Offload (%)</th></tr></thead>
+                  <tbody>${a1R.map(r => `<tr><td><code>${r.p_obs.toFixed(1)}</code></td><td>${r.attacker_lies ? '<span style="color: var(--accent-amber); font-weight: 600;">Claims LOW</span>' : '<span style="color: var(--accent-green); font-weight: 700;">DETERRED (Honest)</span>'}</td><td><strong>${r.baa_offload_pct.toFixed(2)}%</strong></td></tr>`).join('')}</tbody>
                 </table>
               </div>
             </div>
@@ -1855,142 +1782,39 @@ class S2SCANApp {
       `;
 
       container.querySelectorAll('.btn-fig-tab').forEach(btn => {
-        btn.addEventListener('click', e => {
+        btn.addEventListener('click', () => {
           activeFigure = btn.getAttribute('data-fig');
+          this._activeResearchFig = activeFigure;
           render();
         });
       });
-    };
 
-    render();
-  }
+      document.getElementById('btnRerunBenchmarks')?.addEventListener('click', () => {
+        this.renderBenchmarksTab(true);
+      });
 
-  // --- Tab 8: Academic Research Paper Reader (Full Publication Manuscript) ---
-  renderPaperTab() {
-    const container = document.getElementById('paperViewer');
-    if (!container) return;
-
-    let activeSection = 'all';
-
-    const render = () => {
-      const sectionKeys = Object.keys(ACADEMIC_PAPER_SECTIONS);
-
-      container.innerHTML = `
-        <div class="paper-dashboard">
-          
-          <!-- Paper Header Hero Card -->
-          <div class="paper-hero-card">
-            <span class="paper-venue-badge">IEEE TRANSACTIONS ON AEROSPACE AND ELECTRONIC SYSTEMS (TAES) / AIAA SCITECH 2026</span>
-            <h1 class="paper-title">S2SCAN: Autonomous Peer-to-Peer Game-Theoretic Protocol for Satellite Collision Avoidance with Zero-Knowledge Operational Privacy</h1>
-            <div class="paper-authors">
-              <strong>Authors:</strong> S2SCAN Distributed Aerospace Systems & Cryptography Research Group
-            </div>
-            <p style="font-size: 13px; color: var(--text-secondary); margin-bottom: 8px;">
-              A decentralized, real-time collision avoidance protocol combining SHA-256 hardware-attested commitments, 
-              asymmetric Nash bargaining with Rubinstein time-discounting, and CCSDS Proximity-1 binary space packet framing for megaconstellation deconfliction.
-            </p>
-            <div class="paper-meta-pills">
-              <span class="paper-pill">1,000 Monte Carlo Trials</span>
-              <span class="paper-pill">99.4% Autonomous Safety</span>
-              <span class="paper-pill">1.84s Median Latency</span>
-              <span class="paper-pill">8,217× Ground Speedup</span>
-              <span class="paper-pill">0 Constraint Violations</span>
-              <span class="paper-pill">Byzantine Fault Tolerant (1 - 2⁻²⁵⁶)</span>
-            </div>
-          </div>
-
-          <!-- Section Switcher Bar -->
-          <div class="paper-nav-bar">
-            <button class="btn-paper-nav ${activeSection === 'all' ? 'active' : ''}" data-sec="all">Read Full Paper (All 9 Sections)</button>
-            <button class="btn-paper-nav ${activeSection === 'abstract' ? 'active' : ''}" data-sec="abstract">Abstract</button>
-            <button class="btn-paper-nav ${activeSection === 'intro' ? 'active' : ''}" data-sec="intro">1. Intro & Crisis</button>
-            <button class="btn-paper-nav ${activeSection === 'related_work' ? 'active' : ''}" data-sec="related_work">2. Related Work</button>
-            <button class="btn-paper-nav ${activeSection === 'astrodynamics' ? 'active' : ''}" data-sec="astrodynamics">3. Astrodynamics</button>
-            <button class="btn-paper-nav ${activeSection === 'game_theory' ? 'active' : ''}" data-sec="game_theory">4. Game Theory</button>
-            <button class="btn-paper-nav ${activeSection === 'crypto' ? 'active' : ''}" data-sec="crypto">5. Cryptography</button>
-            <button class="btn-paper-nav ${activeSection === 'protocol' ? 'active' : ''}" data-sec="protocol">6. Protocol & CCSDS</button>
-            <button class="btn-paper-nav ${activeSection === 'benchmarks' ? 'active' : ''}" data-sec="benchmarks">7. 1,000-Trial Evaluation</button>
-            <button class="btn-paper-nav ${activeSection === 'defense_viva' ? 'active' : ''}" data-sec="defense_viva">8. Viva Voce Defense</button>
-            <button class="btn-paper-nav ${activeSection === 'references' ? 'active' : ''}" data-sec="references">9. References</button>
-          </div>
-
-          <!-- Active Section Content Card -->
-          <div class="paper-body-card">
-            ${activeSection === 'all' ? 
-              sectionKeys.map(k => `
-                <div class="paper-full-section" style="margin-bottom: 32px; border-bottom: 1px solid var(--border-panel); padding-bottom: 24px;">
-                  ${ACADEMIC_PAPER_SECTIONS[k].html}
+      document.getElementById('btnRunVerificationSuite')?.addEventListener('click', async () => {
+        const box = document.getElementById('sec59VerificationBox');
+        if (box) box.innerHTML = '<div style="padding:12px; color: var(--accent-blue); font-family:var(--font-mono);">Running double-run SHA-256 verification (2 &times; 200,000 trials) + boundary &amp; sanity traces...</div>';
+        try {
+          const ver = await backendClient.runVerificationSuite();
+          if (box) {
+            box.innerHTML = `
+              <div class="card" style="padding:14px 18px; border:1px solid ${ver.all_passed ? 'var(--accent-green)' : 'var(--accent-red)'}; background: var(--accent-green-subtle);">
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+                  <strong style="color:${ver.all_passed ? 'var(--accent-green)' : 'var(--accent-red)'};">Section 5.9 Verification Suite: ${ver.all_passed ? 'ALL 5 CHECKS PASSED' : 'FAILURE DETECTED'} (${ver.latencyMs}ms)</strong>
+                  <code style="font-size:11px; color: var(--text-muted);">SHA-256: ${ver.sha256_run1.substring(0, 24)}...</code>
                 </div>
-              `).join('')
-              : (ACADEMIC_PAPER_SECTIONS[activeSection] ? ACADEMIC_PAPER_SECTIONS[activeSection].html : '<p>Section not found.</p>')
-            }
-          </div>
-
-        </div>
-      `;
-
-      container.querySelectorAll('.btn-paper-nav').forEach(btn => {
-        btn.addEventListener('click', e => {
-          activeSection = btn.getAttribute('data-sec');
-          render();
-        });
-      });
-    };
-
-    render();
-  }
-
-  // --- Tab 9: Master Knowledge Base & Plain-English Documentation ---
-  renderDocsTab() {
-    const container = document.getElementById('docsViewer');
-    if (!container) return;
-
-    let activeChapter = 'ch1';
-
-    const render = () => {
-      container.innerHTML = `
-        <div class="paper-dashboard">
-          
-          <!-- Docs Header Banner -->
-          <div class="paper-hero-card">
-            <span class="paper-venue-badge">COMPREHENSIVE FLIGHT CREW MANUAL & CONCEPTUAL ENCYCLOPEDIA</span>
-            <h1 class="paper-title">S2SCAN Master Knowledge Base & Plain-English User Manual</h1>
-            <p style="font-size: 13px; color: var(--text-secondary); margin-bottom: 8px;">
-              Complete, textbook-grade long-form documentation: real orbital physics, step-by-step mathematical breakdowns, 
-              simulator controls guide, 1,000-run experimental proofs, viva voce defense guide, and phase-by-phase synthesis!
-            </p>
-            <div class="paper-meta-pills">
-              <span class="paper-pill">6 Complete Chapters</span>
-              <span class="paper-pill">Full Text Embedded (No External Files Required)</span>
-              <span class="paper-pill">Visual ASCII Telemetry Diagrams</span>
-              <span class="paper-pill">Phases 1 to 5 Synthesis</span>
-              <span class="paper-pill">12 Comprehensive Viva Voce Q&As</span>
-            </div>
-          </div>
-
-          <!-- Chapter Navigation Bar -->
-          <div class="paper-nav-bar">
-            <button class="btn-paper-nav ${activeChapter === 'ch1' ? 'active' : ''}" data-ch="ch1">Ch 1: The Crisis & Physics</button>
-            <button class="btn-paper-nav ${activeChapter === 'ch2' ? 'active' : ''}" data-ch="ch2">Ch 2: How All Formulas Work</button>
-            <button class="btn-paper-nav ${activeChapter === 'ch3' ? 'active' : ''}" data-ch="ch3">Ch 3: Simulator User Manual</button>
-            <button class="btn-paper-nav ${activeChapter === 'ch4' ? 'active' : ''}" data-ch="ch4">Ch 4: 1,000 Experiments Proved</button>
-            <button class="btn-paper-nav ${activeChapter === 'ch5' ? 'active' : ''}" data-ch="ch5">Ch 5: Viva Voce Defense (12 Q&As)</button>
-            <button class="btn-paper-nav ${activeChapter === 'phases' ? 'active' : ''}" data-ch="phases">Ch 6: What We Did in Every Phase (1-5)</button>
-          </div>
-
-          <!-- Chapter Content Box -->
-          <div class="paper-body-card">
-            ${DOCS_CHAPTERS[activeChapter] ? DOCS_CHAPTERS[activeChapter].html : '<p>Select a chapter.</p>'}
-          </div>
-
-        </div>
-      `;
-
-      container.querySelectorAll('.btn-paper-nav').forEach(btn => {
-        btn.addEventListener('click', e => {
-          activeChapter = btn.getAttribute('data-ch');
-          render();
-        });
+                <table class="data-table">
+                  <thead><tr><th>Check</th><th>Status</th><th>Observed Result</th></tr></thead>
+                  <tbody>${ver.checks.map(c => `<tr><td><strong>${c.name}</strong></td><td><span class="${c.passed ? 'badge-success' : 'influence-critical'}">${c.passed ? 'PASS' : 'FAIL'}</span></td><td><code>${c.details}</code></td></tr>`).join('')}</tbody>
+                </table>
+              </div>
+            `;
+          }
+        } catch (err) {
+          if (box) box.innerHTML = `<div style="color: var(--accent-red); padding:10px;">Verification failed: ${err.message}</div>`;
+        }
       });
     };
 

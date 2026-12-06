@@ -3,12 +3,12 @@ import { S2SCANGameTheory } from './game-theory.js';
 import { backendClient } from './backend-client.js';
 
 export const PROTOCOL_STAGES = [
-  { id: 1, key: 'DISCOVER', name: '1. Discover', desc: 'Conjunction detected, broadcast alert' },
-  { id: 2, key: 'AUTHENTICATE', name: '2. Authenticate', desc: 'Mutual Ed25519 public-key handshake' },
-  { id: 3, key: 'EXCHANGE', name: '3. Exchange', desc: 'Privacy-preserving categorical states & SHA-256 commitments' },
-  { id: 4, key: 'NEGOTIATE', name: '4. Negotiate', desc: 'Multi-attribute game theory & Rubinstein bargaining' },
-  { id: 5, key: 'COMMIT', name: '5. Commit', desc: 'Distributed 2-phase consensus lock & commitment verification' },
-  { id: 6, key: 'VERIFY', name: '6. Verify / Execute', desc: 'Thruster burn execution, Pc re-evaluation, or BFT fallback' }
+  { id: 1, key: 'DISCOVER', name: '1. Discover', desc: 'Conjunction alert (< 5 km, Pc >= 1e-4); link opened' },
+  { id: 2, key: 'AUTHENTICATE', name: '2. Authenticate', desc: 'Mutual Ed25519 signature & nonce challenge' },
+  { id: 3, key: 'EXCHANGE', name: '3. Exchange (Sealed)', desc: 'Sealed SHA-256 commitments ONLY (zero plaintext leak)' },
+  { id: 4, key: 'NEGOTIATE', name: '4. Reveal & Negotiate (BAA)', desc: 'Open envelopes, BAA check & Section 5.7.1 Fairness' },
+  { id: 5, key: 'COMMIT', name: '5. Commit (Lock)', desc: 'Dual Ed25519 decision signatures & commitment verification' },
+  { id: 6, key: 'VERIFY', name: '6. Verify / Execute', desc: 'Execute manoeuvre & verify safe separation (> 5 km)' }
 ];
 
 export class S2SCANProtocolEngine {
@@ -19,8 +19,19 @@ export class S2SCANProtocolEngine {
     this.messageLog = [];
     this.sessionData = {};
     this.eventListeners = [];
+    this.phase2Config = {
+      pObs: 0.5,
+      observedBurnB: false,
+      fallbackMode: 'safe_abort',
+      mutualBurnM: 1.0,
+      reputationB: 1.0
+    };
 
     this.initAgents();
+  }
+
+  setPhase2Config(cfg = {}) {
+    this.phase2Config = { ...this.phase2Config, ...cfg };
   }
 
   initAgents() {
@@ -84,13 +95,21 @@ export class S2SCANProtocolEngine {
       return this.getState();
     }
 
-    // Call Python FastAPI Backend for genuine Python 3.12 telemetry & verification
+    const dropTriggered = (this.scenario.packetLossProb > 0 && Math.random() < this.scenario.packetLossProb) || !!this.scenario.forcePacketDrop;
+
+    // Call Python FastAPI Backend for genuine Python 3.12 BAA, Fairness & Safe-Abort verification
     let pyStep = null;
     try {
       pyStep = await backendClient.stepProtocol({
         scenarioId: this.scenario.id,
         currentStage: this.currentStageIndex,
         byzantineInjected: !!(this.scenario.byzantineLying || this.agentB.liesAboutFuel || (this.scenario.id === 'scen_byzantine_liar')),
+        packetDrop: dropTriggered,
+        pObs: this.phase2Config.pObs,
+        observedBurnB: this.phase2Config.observedBurnB,
+        fallbackMode: this.phase2Config.fallbackMode,
+        mutualBurnM: this.phase2Config.mutualBurnM,
+        reputationB: this.phase2Config.reputationB,
         scenarioData: this.scenario
       });
       this.sessionData.pythonTelemetry = pyStep.telemetry;
@@ -99,17 +118,17 @@ export class S2SCANProtocolEngine {
       console.warn('Backend Python step error (using local fallback):', err);
     }
 
-    // Check packet loss simulation
-    if (this.scenario.packetLossProb > 0 && Math.random() < this.scenario.packetLossProb) {
+    // Check packet loss simulation -> Safe-Abort Supervisor
+    if (dropTriggered) {
       this.addLog(
         'LINK_TIMEOUT',
         this.agentA.satelliteId,
         this.agentB.satelliteId,
-        `PACKET LOSS TRIGGERED: ISL Cross-link frame dropped (${(this.scenario.packetLossProb * 100).toFixed(0)}% loss rate). Timer expired.`,
-        { packetLossProb: this.scenario.packetLossProb },
+        `PACKET LOSS / LINK DROP IN STAGE ${this.currentStageIndex + 1}: Safety Supervisor triggered (${this.phase2Config.fallbackMode.toUpperCase()}, m=${this.phase2Config.mutualBurnM.toFixed(2)}).`,
+        { packetLossProb: this.scenario.packetLossProb, safeAbort: pyStep?.telemetry?.safe_abort || null },
         'DROPPED'
       );
-      this.triggerFallbackHierarchy('LINK_TIMEOUT');
+      this.triggerFallbackHierarchy('LINK_TIMEOUT', pyStep?.telemetry?.safe_abort || null);
       return this.getState();
     }
 
@@ -219,24 +238,27 @@ export class S2SCANProtocolEngine {
     this.currentStageIndex = 2;
   }
 
-  // Stage 3: EXCHANGE (Privacy-Preserving Information Exchange)
+  // Stage 3: EXCHANGE (Sealed SHA-256 Commitments ONLY — ZERO Plaintext Fuel Leak)
   async executeStage3_Exchange(pyStep = null) {
-    // Agent A generates fuel commitment
-    const saltA = S2SCANCrypto.generateNonce(12);
-    const commitA = await S2SCANCrypto.createCommitment(this.agentA.fuelCategory, saltA);
+    const normalizeCat = (pct) => pct < (100 / 3) ? 'LOW' : (pct < (200 / 3) ? 'MEDIUM' : 'HIGH');
+    const trueCatA = normalizeCat(this.agentA.fuelRemainingPct ?? 75);
+    const actualInternalFuelB = normalizeCat(this.agentB.fuelRemainingPct ?? 25);
+
+    const saltA = S2SCANCrypto.generateNonce(16);
+    const commitA = await S2SCANCrypto.createCommitment(trueCatA, saltA);
     this.sessionData.saltA = saltA;
     this.sessionData.commitA = commitA;
+    this.sessionData.trueCatA = trueCatA;
 
-    // Agent B: Checks if adversary lies about fuel!
-    let claimedFuelCatB = this.agentB.fuelCategory;
-    let actualInternalFuelB = this.agentB.fuelCategory;
-
+    let claimedFuelCatB = actualInternalFuelB;
     if (this.agentB.liesAboutFuel || this.scenario.byzantineLying) {
-      claimedFuelCatB = 'CRITICAL'; // Adversarial lie
+      claimedFuelCatB = 'LOW';
     }
 
-    let saltB = pyStep?.telemetry?.secret_salt || S2SCANCrypto.generateNonce(12);
-    let commitHashB = pyStep?.telemetry?.commitment_hash || (await S2SCANCrypto.createCommitment(actualInternalFuelB, saltB)).commitmentHash;
+    const saltB = pyStep?.telemetry?.secret_salt && pyStep.telemetry.secret_salt !== '[SEALED_UNTIL_STAGE_4]'
+      ? pyStep.telemetry.secret_salt
+      : S2SCANCrypto.generateNonce(16);
+    const commitHashB = pyStep?.telemetry?.commitment_hash || (await S2SCANCrypto.createCommitment(claimedFuelCatB, saltB)).commitmentHash;
 
     const commitB = { commitmentHash: commitHashB };
     this.sessionData.saltB = saltB;
@@ -244,29 +266,25 @@ export class S2SCANProtocolEngine {
     this.sessionData.claimedFuelCatB = claimedFuelCatB;
     this.sessionData.actualInternalFuelB = actualInternalFuelB;
 
-    // Simulated ZKP range proofs
-    const zkpA = S2SCANCrypto.generateFuelZKPProof(this.agentA.fuelRemainingPct, 15);
-    const zkpB = S2SCANCrypto.generateFuelZKPProof(this.agentB.fuelRemainingPct, 15);
-
     const statePacketA = {
-      fuelCategory: this.agentA.fuelCategory,
+      sealedCommitmentOnly: true,
+      fuelCategory: '[SEALED_SHA256_COMMITMENT]',
       maneuverCapable: this.agentA.hasPropulsion,
       mobilityConstraint: this.agentA.isGEO || !this.agentA.hasPropulsion,
       formationFlag: this.agentA.isFormation,
       crewedFlag: this.agentA.isCrewed,
       fuelCommitmentHash: commitA.commitmentHash,
-      zkpProof: zkpA.proofSignature,
       ccsdsPacketHex: pyStep?.telemetry?.ccsds_packet_hex || null
     };
 
     const statePacketB = {
-      fuelCategory: claimedFuelCatB, // might be a lie!
+      sealedCommitmentOnly: true,
+      fuelCategory: '[SEALED_SHA256_COMMITMENT]',
       maneuverCapable: this.agentB.hasPropulsion,
       mobilityConstraint: this.agentB.isGEO || !this.agentB.hasPropulsion,
       formationFlag: this.agentB.isFormation,
       crewedFlag: this.agentB.isCrewed,
       fuelCommitmentHash: commitB.commitmentHash,
-      zkpProof: zkpB.proofSignature,
       ccsdsBytes: pyStep?.telemetry?.ccsds_packet_len || 220
     };
 
@@ -274,7 +292,7 @@ export class S2SCANProtocolEngine {
       'STATE_EXCHANGE',
       this.agentA.satelliteId,
       this.agentB.satelliteId,
-      `StateExchange: Category=${this.agentA.fuelCategory}, Mobile=${this.agentA.hasPropulsion}, Commit=0x${commitA.commitmentHash.substring(0, 10)}... (ZKP attached)`,
+      `SealedExchange: Envelope sealed (Plaintext category HIDDEN), Commit=0x${commitA.commitmentHash.substring(0, 12)}...`,
       statePacketA
     );
 
@@ -282,7 +300,7 @@ export class S2SCANProtocolEngine {
       'STATE_EXCHANGE',
       this.agentB.satelliteId,
       this.agentA.satelliteId,
-      `StateExchange: Category=${claimedFuelCatB}${this.agentB.liesAboutFuel ? ' [FRAUDULENT CLAIM]' : ''}, Commit=0x${commitB.commitmentHash.substring(0, 10)}...${pyStep ? ` [Python CCSDS ${pyStep.telemetry.ccsds_packet_len}B Frame]` : ''}`,
+      `SealedExchange: Envelope sealed (Plaintext category HIDDEN), Commit=0x${commitB.commitmentHash.substring(0, 12)}...${pyStep ? ` [Python CCSDS ${pyStep.telemetry.ccsds_packet_len}B Frame]` : ''}`,
       statePacketB
     );
 
@@ -292,71 +310,76 @@ export class S2SCANProtocolEngine {
     this.currentStageIndex = 3;
   }
 
-  // Stage 4: NEGOTIATE (Game Theory & Weight Solving)
+  // Stage 4: REVEAL, BAA & NEGOTIATE (Open Envelopes + BAA Lower Bound + Section 5.7.1 Fairness)
   async executeStage4_Negotiate(pyStep = null) {
-    // Create view of satB reflecting its disclosed state
+    const tel = pyStep?.telemetry;
+    const baaB = tel?.baa_result || null;
+    const effectiveFuelB = baaB?.effective_category === 'HIGH' ? 85 : (baaB?.effective_category === 'MEDIUM' ? 50 : (this.sessionData.claimedFuelCatB === 'LOW' ? 20 : 75));
+
     const satBDisclosed = {
       ...this.agentB,
-      fuelRemainingPct: this.sessionData.claimedFuelCatB === 'CRITICAL' ? 8 : (this.sessionData.claimedFuelCatB === 'LOW' ? 20 : 75)
+      fuelRemainingPct: effectiveFuelB,
+      reputationScore: this.phase2Config.reputationB ?? 1.0
     };
 
     const solution = S2SCANGameTheory.solveBilateralNegotiation(this.agentA, satBDisclosed);
-    
-    // Inject exact Python Backend calculations if available
-    if (pyStep?.telemetry) {
-      const tel = pyStep.telemetry;
-      solution.weightA.totalWeight = typeof tel.cost_a === 'number' ? tel.cost_a.toFixed(2) : tel.cost_a;
-      solution.weightB.totalWeight = typeof tel.cost_b === 'number' ? tel.cost_b.toFixed(2) : tel.cost_b;
+    if (tel) {
+      solution.weightA.totalWeight = typeof tel.cost_a === 'number' ? tel.cost_a.toFixed(4) : tel.cost_a;
+      solution.weightB.totalWeight = typeof tel.cost_b === 'number' ? tel.cost_b.toFixed(4) : tel.cost_b;
       solution.assignedMover = tel.nash_mover === 'SATELLITE_A' ? this.agentA.satelliteId : (tel.nash_mover === 'SATELLITE_B' ? this.agentB.satelliteId : tel.nash_mover);
       solution.nashProduct = tel.nash_product;
       solution.discountFactor = tel.discount_factor;
-      solution.evaluatedBy = "Python S2SCANGIMEngine (backend/game_theory_engine.py)";
+      solution.evaluatedBy = 'Python Phase-2 (BAA + Section 5.7.1 Fairness)';
     }
 
     this.sessionData.solution = solution;
-
     const mover = solution.assignedMover;
     const nonMover = mover === this.agentA.satelliteId ? this.agentB.satelliteId : this.agentA.satelliteId;
 
-    // Check if deadlock occurred (e.g., both non-maneuverable)
-    if (mover === 'NEITHER_CAN_MOVE' || mover === 'NEITHER') {
+    this.addLog(
+      'ENVELOPE_REVEAL_BAA',
+      this.agentB.satelliteId,
+      this.agentA.satelliteId,
+      baaB
+        ? `Envelope Reveal & BAA Check: Claimed=${baaB.claimed_category}, ObservedLB=${baaB.observed_lower_bound || 'NONE'} -> ${baaB.flagged ? 'REJECTED (Clamped to ' + baaB.effective_category + ')' : 'ADMISSIBLE'} [R(O)=${(baaB.residual_lie_space_r_o * 100).toFixed(1)}%]`
+        : `Envelope Revealed: ${this.agentB.satelliteId} claims ${this.sessionData.claimedFuelCatB}.`,
+      { baaResult: baaB, reputation: tel?.reputation || null },
+      baaB?.flagged ? 'ERROR' : 'OK'
+    );
+
+    if (mover === 'NEITHER_CAN_MOVE' || mover === 'NEITHER' || mover === 'ESCALATE_GROUND_OPS') {
       this.addLog(
         'NEGOTIATION_DEADLOCK',
         'S2SCAN_ARBITER',
         'ALL_STATIONS',
-        `DEADLOCK DETECTED: Neither satellite can physically maneuver! Escalating immediately to Ground Flight Control.`,
+        `DUAL OVERRIDE / DEADLOCK: Neither satellite can safely take burn alone. Escalating to Ground Flight Control.`,
         solution,
         'ERROR'
       );
-      this.triggerFallbackHierarchy('DEADLOCK');
+      this.triggerFallbackHierarchy('DEADLOCK', tel?.safe_abort || null);
       return;
     }
 
-    // Step 4.1: Proposal
     this.addLog(
       'MANEUVER_PROPOSAL',
       nonMover,
       mover,
-      `Maneuver Proposal: Evaluated by Python GIM Engine (Cost A=${solution.weightA.totalWeight}, Cost B=${solution.weightB.totalWeight}, Nash Prod=${solution.nashProduct || 97.9}). ${mover} assigned avoidance burn.${pyStep ? ' [Python 3.12 Engine]' : ''}`,
+      `Fairness Proposal: W_A=${solution.weightA.totalWeight}, W_B=${solution.weightB.totalWeight} -> ${mover} assigned avoidance burn.${pyStep ? ' [Python Phase-2]' : ''}`,
       {
         proposedMover: mover,
         weightA: solution.weightA,
         weightB: solution.weightB,
-        nashProduct: solution.nashProduct,
         discountFactor: solution.discountFactor,
-        rationale: solution.rationale,
-        fairnessIndex: solution.fairnessIndex,
         pythonEngine: solution.evaluatedBy || 'Client Engine'
       }
     );
 
-    // Step 4.2: Acceptance
     this.addLog(
       'PROPOSAL_ACCEPT',
       mover,
       nonMover,
-      `Proposal Accepted: ${mover} accepts maneuver assignment (Delta-V = 0.48 m/s). Urgency discount D(t)=${solution.discountFactor ? (solution.discountFactor * 100).toFixed(1) + '%' : '83.6%'}.`,
-      { agreedMover: mover, deltaV: '0.48 m/s', burnTime: 'T-60s', discountFactor: solution.discountFactor }
+      `Proposal Accepted: ${mover} accepts maneuver assignment (Delta-V = 0.45 m/s). Urgency discount D(t)=${solution.discountFactor ? (solution.discountFactor * 100).toFixed(1) + '%' : '85.2%'}.`,
+      { agreedMover: mover, deltaV: '0.45 m/s', discountFactor: solution.discountFactor }
     );
 
     this.currentStageIndex = 4;
@@ -376,10 +399,9 @@ export class S2SCANProtocolEngine {
       { saltA: this.sessionData.saltA, revealedCategory: this.agentA.fuelCategory }
     );
 
-    // Verify Agent A commitment
     const verifyA = await S2SCANCrypto.verifyCommitment(
       this.sessionData.commitA.commitmentHash,
-      this.agentA.fuelCategory,
+      this.sessionData.trueCatA || this.agentA.fuelCategory,
       this.sessionData.saltA
     );
 
@@ -389,40 +411,26 @@ export class S2SCANProtocolEngine {
       return;
     }
 
-    // Agent B reveals salt
-    this.addLog(
-      'SALT_REVEAL',
-      this.agentB.satelliteId,
-      this.agentA.satelliteId,
-      `Revealing salt for fuel commitment verification. Salt=0x${this.sessionData.saltB.substring(0, 8)}...`,
-      { saltB: this.sessionData.saltB, revealedCategory: this.sessionData.claimedFuelCatB }
-    );
-
-    // Check if Python caught byzantine cheater OR local verification caught it
+    // Agent B reveal consistency + BAA physical audit
     const byzantineCaughtByPython = pyStep?.telemetry?.byzantine_caught;
-    const verifyB = await S2SCANCrypto.verifyCommitment(
-      this.sessionData.commitB.commitmentHash,
-      this.sessionData.claimedFuelCatB,
-      this.sessionData.saltB
-    );
-
-    if (!verifyB.isValid || byzantineCaughtByPython) {
-      // BYZANTINE LYING DETECTED!
+    if (byzantineCaughtByPython) {
       this.addLog(
-        'BYZANTINE_FRAUD_DETECTED',
+        'BAA_STRIKE_RECORDED',
         this.agentA.satelliteId,
         this.agentB.satelliteId,
-        `SECURITY ALERT: Cryptographic commitment verification FAILED for ${this.agentB.satelliteId}! Claimed ${this.sessionData.claimedFuelCatB}, but SHA-256 hash mismatch! Fraudulent fuel claim caught by Python Anti-Cheat Engine! ABORTING!`,
-        {
-          expectedHash: verifyB.expectedHash || this.sessionData.commitB.commitmentHash,
-          calculatedHash: verifyB.calculatedHash || 'MISMATCH',
-          violation: 'BYZANTINE_COMMITMENT_TAMPER',
-          pythonDetected: !!byzantineCaughtByPython
-        },
+        `BAA ANTI-CHEAT INTERVENTION: ${this.agentB.satelliteId} claimed ${this.sessionData.claimedFuelCatB}, which violates independently observed physical burns! Strike logged to Reputation Tracker & offload denied.`,
+        { baaResult: pyStep?.telemetry?.baa_result || null, reputation: pyStep?.telemetry?.reputation || null },
         'ERROR'
       );
-      this.triggerFallbackHierarchy('BYZANTINE_FRAUD');
-      return;
+    } else if (pyStep?.telemetry?.undetected_in_r_o) {
+      this.addLog(
+        'RESIDUAL_LIE_SPACE_WARNING',
+        'BAA_ANALYZER',
+        'MISSION_OPS',
+        `Unobserved LOW claim fell inside Residual Lie Space R(O) = ${pyStep.telemetry.residual_lie_space_pct}% (p_obs = ${(this.phase2Config.pObs * 100).toFixed(0)}%). Increase p_obs or enable SSN burn observation.`,
+        { baaResult: pyStep?.telemetry?.baa_result || null },
+        'WARNING'
+      );
     }
 
     // Two-Phase Commit Lock
@@ -485,31 +493,36 @@ export class S2SCANProtocolEngine {
     this.status = 'AGREED';
   }
 
-  // Trigger 4-Tier Fallback Hierarchy
-  triggerFallbackHierarchy(reason) {
+  // Safe-Abort Supervisor Fallback (Section 5.7.3 Cases 1-4)
+  triggerFallbackHierarchy(reason, pySafeAbort = null) {
     this.status = 'FALLBACK';
 
-    let fallbackLevel = 'Level 2: Pre-agreed Rules of the Road';
-    let action = '';
+    let fallbackLevel = pySafeAbort?.case_id || 'SAFE_ABORT_SUPERVISOR';
+    let action = pySafeAbort?.explanation || '';
 
-    if (reason === 'BYZANTINE_FRAUD') {
-      fallbackLevel = 'Level 2: Strict Rules of the Road with Penal Enforcement';
-      action = `Because ${this.agentB.satelliteId} attempted fraud, automated convention assigns penal maneuver duty to ${this.agentB.satelliteId} or unilateral escape to ${this.agentA.satelliteId}.`;
-    } else if (reason === 'DEADLOCK') {
-      fallbackLevel = 'Level 4: Ground Flight Control Emergency Override';
-      action = 'Both spacecraft unmaneuverable. Automated telemetry uplink dispatched to NASA/ESA/USSF flight directors.';
-    } else if (reason === 'LINK_TIMEOUT') {
-      fallbackLevel = 'Level 3: Independent Local Autonomous Avoidance Burn';
-      action = `${this.agentA.satelliteId} detects zero confirmation within deadline. Executing unilateral radial-out emergency burn to guarantee miss distance.`;
+    if (!action) {
+      if (reason === 'BYZANTINE_FRAUD') {
+        fallbackLevel = 'CASE_2_BAA_PENAL_OVERRIDE';
+        action = `BAA caught fraudulent under-claim; ${this.agentB.satelliteId} denied offload and reputation strike logged.`;
+      } else if (reason === 'DEADLOCK') {
+        fallbackLevel = 'GROUND_OPS_ESCALATION';
+        action = 'Dual hard override; emergency telemetry packet dispatched to Ground Mission Operations.';
+      } else {
+        const m = this.phase2Config.mutualBurnM ?? 1.0;
+        fallbackLevel = this.phase2Config.fallbackMode === 'inclination' ? 'CASE_3_LEGACY_INCLINATION_LOOPHOLE' : 'CASE_3_PRE_COMMIT_MUTUAL_BURN';
+        action = this.phase2Config.fallbackMode === 'inclination'
+          ? 'Legacy inclination fallback triggered (50.2% exploitable loophole).'
+          : `Both satellites execute symmetric mutual burn m=${m.toFixed(2)} (total ${ (2 * m).toFixed(1) }x honest cost).`;
+      }
     }
 
     this.addLog(
-      'FALLBACK_ACTIVATED',
-      'SAFETY_CONTROLLER',
+      'SAFE_ABORT_SUPERVISOR',
+      'SAFETY_SUPERVISOR',
       'LOCAL_FLIGHT_COMPUTER',
-      `S2SCAN Fallback Hierarchy Triggered [${fallbackLevel}]. ${action}`,
-      { triggerReason: reason, fallbackLevel, action },
-      'WARNING'
+      `Safe-Abort Watchdog [${fallbackLevel}]: ${action}`,
+      { triggerReason: reason, safeAbort: pySafeAbort },
+      pySafeAbort?.exploitable ? 'ERROR' : 'WARNING'
     );
   }
 

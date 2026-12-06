@@ -86,7 +86,9 @@ export class WhyVerificationSystem {
 
     document.getElementById('whyModalTitle').innerText = data.title;
     document.getElementById('whyModalSubtitle').innerText = data.subtitle;
-    document.getElementById('whyFormulaText').innerText = data.formula;
+    const fEl = document.getElementById('whyFormulaText');
+    fEl.classList.add('math-rendered');
+    fEl.innerHTML = data.formulaHtml || data.formula;
     document.getElementById('whyInputsContainer').innerHTML = data.inputsHtml;
     document.getElementById('whyArithmeticContainer').innerHTML = data.arithmeticHtml;
     document.getElementById('whyExplanationText').innerHTML = data.explanationHtml;
@@ -114,32 +116,44 @@ export class WhyVerificationSystem {
         return {
           title: 'Collision Probability (Pc) Derivation: Foster (1992)',
           subtitle: 'Numerical integration over relative encounter B-plane uncertainty ellipse',
-          formula: `P_c = (1 / (2 * π * σ_x * σ_y * √(1 - ρ²))) *
-      ∬_{Circle(R)} exp( - 1 / (2 * (1 - ρ²)) * [ (x/σ_x)² - 2*ρ*(x*y)/(σ_x*σ_y) + (y/σ_y)² ] ) dx dy`,
+          formulaHtml: `<div class="math-expr">
+            <i>P</i><sub>c</sub> =
+            <span class="math-frac">
+              <span class="num">1</span>
+              <span class="den">2&pi; &sigma;<sub><i>x</i></sub> &sigma;<sub><i>y</i></sub> &radic;(1 &minus; &rho;<sup>2</sup>)</span>
+            </span>
+            &middot; &#8748;<sub>Circle(<i>R</i>)</sub>
+            <span class="fn">exp</span><span style="font-size:1.3em;vertical-align:middle;">(</span>&minus;
+            <span class="math-frac">
+              <span class="num">1</span>
+              <span class="den">2(1 &minus; &rho;<sup>2</sup>)</span>
+            </span>
+            &#8202;[(<i>x</i>/&sigma;<sub><i>x</i></sub>)<sup>2</sup> &minus; 2&rho;(<i>x</i><i>y</i>)/(&sigma;<sub><i>x</i></sub>&sigma;<sub><i>y</i></sub>) + (<i>y</i>/&sigma;<sub><i>y</i></sub>)<sup>2</sup>]<span style="font-size:1.3em;vertical-align:middle;">)</span> d<i>x</i> d<i>y</i>
+          </div>`,
           inputsHtml: `
             <table class="why-table">
               <tr><th>Parameter</th><th>Runtime Value</th><th>Description</th></tr>
-              <tr><td>Miss Distance (d)</td><td><strong>${missDist} m</strong></td><td>Current closest approach radius</td></tr>
-              <tr><td>Hard-Body Radius (R)</td><td><strong>${radius} m</strong></td><td>Combined physical geometry (r_A + r_B)</td></tr>
-              <tr><td>Semi-major Axis (σ_x)</td><td><strong>${sigmaX} m</strong></td><td>Positional uncertainty 1-sigma</td></tr>
-              <tr><td>Semi-minor Axis (σ_y)</td><td><strong>${sigmaY} m</strong></td><td>Positional uncertainty 1-sigma</td></tr>
-              <tr><td>Covariance Correlation (ρ)</td><td><strong>0.00</strong></td><td>Decoupled B-plane projection</td></tr>
-              <tr><td>Computed P_c</td><td><span class="badge-danger">${pcVal}</span></td><td>Calculated probability of impact</td></tr>
+              <tr><td>Miss Distance (<i>d</i>)</td><td><strong>${missDist} m</strong></td><td>Current closest approach radius</td></tr>
+              <tr><td>Hard-Body Radius (<i>R</i>)</td><td><strong>${radius} m</strong></td><td>Combined physical geometry (<i>r</i><sub>A</sub> + <i>r</i><sub>B</sub>)</td></tr>
+              <tr><td>Semi-major Axis (&sigma;<sub><i>x</i></sub>)</td><td><strong>${sigmaX} m</strong></td><td>Positional uncertainty 1-sigma</td></tr>
+              <tr><td>Semi-minor Axis (&sigma;<sub><i>y</i></sub>)</td><td><strong>${sigmaY} m</strong></td><td>Positional uncertainty 1-sigma</td></tr>
+              <tr><td>Covariance Correlation (&rho;)</td><td><strong>0.00</strong></td><td>Decoupled B-plane projection</td></tr>
+              <tr><td>Computed <i>P</i><sub>c</sub></td><td><span class="badge-danger">${pcVal}</span></td><td>Calculated probability of impact</td></tr>
             </table>
           `,
           arithmeticHtml: `
             <ol class="why-steps-list">
               <li><strong>Combined Uncertainty Radius:</strong><br>
-                  σ_eff = √(σ_x² + σ_y²) = √(45² + 60²) = 75.0 meters</li>
+                  <i>&sigma;</i><sub>eff</sub> = &radic;(<i>&sigma;</i><sub><i>x</i></sub><sup>2</sup> + <i>&sigma;</i><sub><i>y</i></sub><sup>2</sup>) = &radic;(45<sup>2</sup> + 60<sup>2</sup>) = 75.0 meters</li>
               <li><strong>Normalized Dimensionless Distance:</strong><br>
-                  u = d / σ_eff = ${missDist} / 75.0 = ${u}</li>
+                  <i>u</i> = <i>d</i> / <i>&sigma;</i><sub>eff</sub> = ${missDist} / 75.0 = ${u}</li>
               <li><strong>Foster 2D Enclosure Integration:</strong><br>
-                  Area = π * R² = π * (8.5)² = 226.98 m²<br>
-                  Density at center = exp(-0.5 * u²) / (2 * π * 45 * 60) = exp(-0.5 * ${u}²) / 16,964.6<br>
-                  Result = Area * Density = <strong>${pcVal}</strong></li>
+                  Area = &pi; &middot; <i>R</i><sup>2</sup> = &pi; &middot; (8.5)<sup>2</sup> = 226.98 m<sup>2</sup><br>
+                  Density = exp(&minus;0.5 &middot; ${u}<sup>2</sup>) / (2&pi; &middot; 45 &middot; 60) = exp(&minus;0.5 &middot; ${u}<sup>2</sup>) / 16,964.6<br>
+                  Result = Area &middot; Density = <strong>${pcVal}</strong></li>
               <li><strong>Safety Decision Threshold Check:</strong><br>
-                  Is P_c > 1.0 × 10⁻⁴ (NASA/ESA Threshold)?<br>
-                  ${pcVal} > 0.0001 ==> <strong>TRUE (CRITICAL RISK)</strong></li>
+                  Is <i>P</i><sub>c</sub> &gt; 1.0 &times; 10<sup>&minus;4</sup> (NASA/ESA Threshold)?<br>
+                  ${pcVal} &gt; 0.0001 &rArr; <strong>TRUE (CRITICAL RISK)</strong></li>
             </ol>
           `,
           explanationHtml: `
@@ -160,8 +174,19 @@ export class WhyVerificationSystem {
         return {
           title: 'Rubinstein Time-Discounting Penalty: Formula 4',
           subtitle: 'Exponential urgency discount driving rapid 1-to-2 round negotiation consensus',
-          formula: `D(t) = exp( - λ / (TCA - t) )
-Cost_Effective(i, t) = Cost_Base(i) / D(t)`,
+          formulaHtml: `<div class="math-expr">
+            <i>D</i>(<i>t</i>) = <span class="fn">exp</span><span style="font-size:1.25em;vertical-align:middle;">(</span>&minus;
+            <span class="math-frac">
+              <span class="num">&lambda;</span>
+              <span class="den"><span class="fn">TCA</span> &minus; <i>t</i></span>
+            </span><span style="font-size:1.25em;vertical-align:middle;">)</span>
+            <br>
+            <span class="fn">Cost</span><sub>effective</sub>(<i>i</i>, <i>t</i>) =
+            <span class="math-frac">
+              <span class="num"><span class="fn">Cost</span><sub>base</sub>(<i>i</i>)</span>
+              <span class="den"><i>D</i>(<i>t</i>)</span>
+            </span>
+          </div>`,
           inputsHtml: `
             <table class="why-table">
               <tr><th>Variable</th><th>Live Value</th><th>Meaning</th></tr>
@@ -202,9 +227,19 @@ Cost_Effective(i, t) = Cost_Base(i) / D(t)`,
         return {
           title: 'Asymmetric Nash Bargaining Solution (Game Theory)',
           subtitle: 'Axiomatic multi-attribute compromise minimizing aggregate operational sacrifice',
-          formula: `S* = argmax ( U_A(s) - d_A )^α * ( U_B(s) - d_B )^β
-Weight(i) = α*(Δv_i / Δv_max) + β*(1 - Fuel_i / Fuel_max) + γ*(Priority_i / 10) + δ*Formation_i + ε*Mobility_i
-Assigned_Mover = argmin( Weight(A), Weight(B) )`,
+          formulaHtml: `<div class="math-expr">
+            <i>S</i><sup>*</sup> = argmax&#8202;(<i>U</i><sub>A</sub>(<i>s</i>) &minus; <i>d</i><sub>A</sub>)<sup>&alpha;</sup> &middot; (<i>U</i><sub>B</sub>(<i>s</i>) &minus; <i>d</i><sub>B</sub>)<sup>&beta;</sup>
+            <br>
+            <i>W</i><sub><i>i</i></sub> =
+            &alpha;&middot;<span class="fn">cost</span><sub>move</sub>(&Delta;<i>v</i><sub><i>i</i></sub>)
+            + &beta;&middot;<i>w</i><sub>fuel</sub>(<span class="fn">cat</span><sub><i>i</i></sub>)
+            + &gamma;&middot;<span class="fn">prio</span><sub><i>i</i></sub>
+            + &delta;&middot;<span class="fn">form</span><sub><i>i</i></sub>
+            + &eta;&middot;<span class="fn">rec</span><sub><i>i</i></sub>
+            &minus; <span class="fn">penalty</span>(<span class="fn">rep</span><sub><i>i</i></sub>)
+            <br>
+            <span class="fn">Mover</span><sup>*</sup> = argmin(<i>W</i><sub>A</sub>, <i>W</i><sub>B</sub>)
+          </div>`,
           inputsHtml: `
             <table class="why-table">
               <tr><th>Actor</th><th>Propellant</th><th>Assigned Weight</th><th>Outcome</th></tr>
@@ -244,9 +279,13 @@ Assigned_Mover = argmin( Weight(A), Weight(B) )`,
         return {
           title: 'Formula 3 Cryptographic Commitment (Anti-Cheat)',
           subtitle: 'Cryptographic binding preventing false state declarations and "Cry-Wolf" exploits',
-          formula: `Phase 1 (Commitment):  H = SHA-256( State_Category || ":" || Secret_Salt )
-Phase 2 (Reveal):      Publish ( State_Category, Secret_Salt )
-Phase 3 (Verify):      Assert SHA-256( Revealed_Cat || ":" || Revealed_Salt ) == H`,
+          formulaHtml: `<div class="math-expr">
+            <b>Stage 3 (Commit):</b>&nbsp;&nbsp;<i>H</i> = <span class="fn">SHA-256</span>(<i>cat</i><sub>fuel</sub> &#8741; <code>":"</code> &#8741; <i>salt</i>)
+            <br>
+            <b>Stage 4 (Reveal):</b>&nbsp;&nbsp;Publish (<i>cat</i><sub>fuel</sub>, <i>salt</i>) &amp; run BAA Check
+            <br>
+            <b>Verify:</b>&nbsp;&nbsp;<span class="fn">SHA-256</span>(<i>cat</i><sub>revealed</sub> &#8741; <code>":"</code> &#8741; <i>salt</i><sub>revealed</sub>) &equiv; <i>H</i>
+          </div>`,
           inputsHtml: `
             <table class="why-table">
               <tr><th>Field</th><th>Runtime Value</th></tr>
@@ -269,9 +308,9 @@ Phase 3 (Verify):      Assert SHA-256( Revealed_Cat || ":" || Revealed_Salt ) ==
             </ol>
           `,
           explanationHtml: `
-            <p><strong>Why can't an operator cheat?</strong> In a naive negotiation, an operator has a strong commercial incentive to falsely claim "CRITICAL FUEL" so the other satellite is forced to burn fuel instead. Formula 3 prevents this through two guarantees:</p>
-            <p>1. <em>Information Hiding</em>: The peer cannot determine the exact fuel until the commitment is locked.<br>
-               2. <em>Binding Integrity</em>: Once the hash is sent in Stage 3, the operator cannot change their claimed category in Stage 5 without causing a cryptographic hash mismatch that immediately triggers Byzantine arbitration penalties.</p>
+            <p><strong>Why is both commit-reveal and BAA needed?</strong> An operator has an economic incentive to falsely claim <strong>LOW</strong> fuel before committing so the peer burns fuel instead. Commit-reveal + BAA enforces two complementary defenses:</p>
+            <p>1. <em>Information Hiding &amp; Binding</em>: Stage 3 sends only a sealed SHA-256 digest so neither side sees or alters its claim mid-flight.<br>
+               2. <em>Behavioral Admissibility Attestation (BAA)</em>: In Stage 4, any revealed LOW claim is cross-checked against independently observed manoeuvres; physical contradictions are rejected and penalized via local peer reputation.</p>
           `,
           citation: 'Pedersen, T. P. (1991). "Non-interactive and information-theoretic secure verifiable secret sharing." Crypto 91, LNCS 576, 522-540.'
         };
@@ -284,9 +323,19 @@ Phase 3 (Verify):      Assert SHA-256( Revealed_Cat || ":" || Revealed_Salt ) ==
         return {
           title: 'Orbital Maneuver Vector Mechanics (Gauss Variational Equations)',
           subtitle: 'Comparison between In-Track (+I), Radial-Out (+R), and Cross-Track (+C) burns',
-          formula: `In-Track (+I):    Δr(T) ≈ 6 * π * (T / Period) * (Δv_I / v_orbital) * a
-Radial (+R):      Δr(T) ≈ 2 * (Δv_R / n) * sin(n * T)
-Cross-Track (+C): Δz(T) ≈ (Δv_C / n) * sin(n * T)   [Requires plane change: Δv = 2*v*sin(Δi/2)]`,
+          formulaHtml: `<div class="math-expr">
+            <b>In-Track (+I):</b>&nbsp;&nbsp;&Delta;<i>r</i>(<i>T</i>) &approx; 6&pi; &middot;
+            <span class="math-frac"><span class="num"><i>T</i></span><span class="den"><i>P</i><sub>orb</sub></span></span>
+            &middot; <span class="math-frac"><span class="num">&Delta;<i>v</i><sub>I</sub></span><span class="den"><i>v</i><sub>orb</sub></span></span> &middot; <i>a</i>
+            <br>
+            <b>Radial (+R):</b>&nbsp;&nbsp;&Delta;<i>r</i>(<i>T</i>) &approx;
+            <span class="math-frac"><span class="num">2&thinsp;&Delta;<i>v</i><sub>R</sub></span><span class="den"><i>n</i></span></span>
+            <span class="fn">sin</span>(<i>nT</i>)
+            &nbsp;&nbsp;|&nbsp;&nbsp;
+            <b>Cross-Track (+C):</b>&nbsp;&nbsp;&Delta;<i>z</i>(<i>T</i>) &approx;
+            <span class="math-frac"><span class="num">&Delta;<i>v</i><sub>C</sub></span><span class="den"><i>n</i></span></span>
+            <span class="fn">sin</span>(<i>nT</i>)
+          </div>`,
           inputsHtml: `
             <table class="why-table">
               <tr><th>Vector Axis</th><th>Efficiency</th><th>Optimal Window</th><th>Why Used</th></tr>
@@ -318,8 +367,11 @@ Cross-Track (+C): Δz(T) ≈ (Δv_C / n) * sin(n * T)   [Requires plane change: 
         return {
           title: '3-Way / N-Way Conjunction Cluster De-confliction',
           subtitle: 'Multi-agent secondary collision avoidance constraint solver',
-          formula: `Maximize Joint_Utility:  ∏_{i=1}^N ( U_i - d_i )
-Subject to:  P_c( i_burn → k ) < 10⁻⁵  ∀ k ∈ { Neighbors }`,
+          formulaHtml: `<div class="math-expr">
+            <span class="fn">max</span> &prod;<sub><i>i</i>=1..<i>N</i></sub> (<i>U</i><sub><i>i</i></sub> &minus; <i>d</i><sub><i>i</i></sub>)
+            &nbsp;&nbsp;&nbsp;<span class="fn">subject to</span>&nbsp;&nbsp;
+            <i>P</i><sub>c</sub>(<i>i</i><sub>burn</sub> &rarr; <i>k</i>) &lt; 10<sup>&minus;5</sup> &nbsp;&forall;<i>k</i> &isin; Neighbors
+          </div>`,
           inputsHtml: `
             <table class="why-table">
               <tr><th>Satellite Node</th><th>Role</th><th>Primary Hazard</th><th>Secondary Hazard</th></tr>

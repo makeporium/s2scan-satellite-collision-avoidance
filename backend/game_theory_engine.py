@@ -9,6 +9,19 @@ Implements:
 import math
 from typing import Dict, Any, Tuple, List, Optional
 
+try:
+    from backend.behavioral_admissibility import (
+        category_scarcity_weight,
+        normalize_fuel_category,
+        quantize_fuel_pct,
+    )
+except ImportError:
+    from behavioral_admissibility import (
+        category_scarcity_weight,
+        normalize_fuel_category,
+        quantize_fuel_pct,
+    )
+
 
 class S2SCANGIMEngine:
     """
@@ -212,6 +225,176 @@ class S2SCANGIMEngine:
         })
 
         return rounds
+
+    @staticmethod
+    def calculate_fairness_weight(
+        delta_v_required: float = 0.45,
+        fuel_remaining_pct: float = 75.0,
+        fuel_category: Optional[str] = None,
+        mission_priority: int = 5,
+        is_formation: bool = False,
+        formation_coupling_multiplier: float = 1.0,
+        recovery_cost: float = 0.35,
+        is_geo: bool = False,
+        has_itu_constraint: bool = False,
+        is_defunct: bool = False,
+        has_propulsion: bool = True,
+        is_crewed: bool = False,
+        reputation_score: float = 1.0,
+        rep_penalty_weight: float = 0.60,
+        alpha: float = 0.25,
+        beta: float = 0.30,
+        gamma: float = 0.20,
+        delta: float = 0.15,
+        eta: float = 0.10,
+    ) -> Dict[str, Any]:
+        """
+        Computes the Chapter 5 Section 5.7.1 & 5.7.4 canonical fairness weight:
+          W = alpha*(cost_move) + beta*w_fuel(category) + gamma*(priority)
+              + delta*(formation_penalty) + eta*(recovery_cost) - penalty(reputation)
+        Lower weight satellite performs the avoidance maneuver.
+        """
+        if is_crewed:
+            return {
+                "total_weight": float("inf"),
+                "base_weight": float("inf"),
+                "override_reason": "CREWED_SPACECRAFT (Human safety absolute override)",
+                "fuel_category": "HIGH",
+                "w_fuel": 0.0,
+                "rep_penalty": 0.0,
+                "terms": {},
+            }
+        if is_defunct or not has_propulsion:
+            return {
+                "total_weight": float("inf"),
+                "base_weight": float("inf"),
+                "override_reason": "NON_MANEUVERABLE (Zero propulsion / debris)",
+                "fuel_category": "LOW",
+                "w_fuel": 0.0,
+                "rep_penalty": 0.0,
+                "terms": {},
+            }
+        if is_geo and has_itu_constraint:
+            return {
+                "total_weight": float("inf"),
+                "base_weight": float("inf"),
+                "override_reason": "GEO_ITU_SLOT_CONSTRAINT (Treaty-locked slot +-0.05 deg)",
+                "fuel_category": quantize_fuel_pct(fuel_remaining_pct).value,
+                "w_fuel": 0.0,
+                "rep_penalty": 0.0,
+                "terms": {},
+            }
+
+        resolved_cat = (
+            normalize_fuel_category(fuel_category).value
+            if fuel_category is not None
+            else quantize_fuel_pct(fuel_remaining_pct).value
+        )
+        w_fuel = category_scarcity_weight(resolved_cat)
+
+        norm_dv = min(1.0, max(0.0, float(delta_v_required)) / 2.0)
+        norm_priority = min(1.0, max(0.0, float(mission_priority)) / 10.0)
+        formation_mult = float(formation_coupling_multiplier) if is_formation else 0.0
+        norm_recovery = min(1.0, max(0.0, float(recovery_cost)) / 1.5)
+
+        alpha_term = float(alpha) * norm_dv
+        beta_term = float(beta) * w_fuel
+        gamma_term = float(gamma) * norm_priority
+        delta_term = float(delta) * formation_mult
+        eta_term = float(eta) * norm_recovery
+
+        base_weight = alpha_term + beta_term + gamma_term + delta_term + eta_term
+        trust = max(0.0, min(1.0, float(reputation_score)))
+        rep_penalty = float(rep_penalty_weight) * (1.0 - trust)
+        total_weight = max(0.0, base_weight - rep_penalty)
+
+        return {
+            "total_weight": round(total_weight, 4),
+            "base_weight": round(base_weight, 4),
+            "override_reason": None,
+            "fuel_category": resolved_cat,
+            "w_fuel": w_fuel,
+            "rep_penalty": round(rep_penalty, 4),
+            "terms": {
+                "alpha_cost_move": round(alpha_term, 4),
+                "beta_fuel_scarcity": round(beta_term, 4),
+                "gamma_priority": round(gamma_term, 4),
+                "delta_formation": round(delta_term, 4),
+                "eta_recovery": round(eta_term, 4),
+            },
+        }
+
+    @classmethod
+    def resolve_fairness_comparison(
+        cls,
+        sat_a_id: str,
+        sat_b_id: str,
+        weight_a_info: Dict[str, Any],
+        weight_b_info: Dict[str, Any],
+        flagged_a: bool = False,
+        flagged_b: bool = False,
+    ) -> Dict[str, Any]:
+        """Resolves which satellite manoeuvres with reputation offload-denial & dual-override handling."""
+        w_a = weight_a_info["total_weight"]
+        w_b = weight_b_info["total_weight"]
+        ov_a = weight_a_info.get("override_reason")
+        ov_b = weight_b_info.get("override_reason")
+
+        if ov_a and ov_b:
+            return {
+                "assigned_mover": "ESCALATE_GROUND_OPS",
+                "non_mover": "BOTH_CONSTRAINED",
+                "decision_reason": f"Dual hard override ({ov_a} vs {ov_b}); escalate to ground operators / emergency mutual alert.",
+                "dual_override": True,
+            }
+
+        if ov_a:
+            return {
+                "assigned_mover": sat_b_id,
+                "non_mover": sat_a_id,
+                "decision_reason": f"{sat_a_id} protected by hard override ({ov_a}); {sat_b_id} assigned.",
+                "dual_override": False,
+            }
+
+        if ov_b:
+            return {
+                "assigned_mover": sat_a_id,
+                "non_mover": sat_b_id,
+                "decision_reason": f"{sat_b_id} protected by hard override ({ov_b}); {sat_a_id} assigned.",
+                "dual_override": False,
+            }
+
+        # Reputation offload-denial (Section 5.7.4 & 6.5): flagged repeat liar loses ability to offload
+        if flagged_a and not flagged_b:
+            return {
+                "assigned_mover": sat_a_id,
+                "non_mover": sat_b_id,
+                "decision_reason": f"{sat_a_id} FLAGGED for repeat BAA infractions (offload denied); {sat_a_id} forced to manoeuvre.",
+                "dual_override": False,
+            }
+        if flagged_b and not flagged_a:
+            return {
+                "assigned_mover": sat_b_id,
+                "non_mover": sat_a_id,
+                "decision_reason": f"{sat_b_id} FLAGGED for repeat BAA infractions (offload denied); {sat_b_id} forced to manoeuvre.",
+                "dual_override": False,
+            }
+
+        if abs(w_a - w_b) > 1e-9:
+            mover = sat_a_id if w_a < w_b else sat_b_id
+            non_mover = sat_b_id if mover == sat_a_id else sat_a_id
+            reason = f"Lower fairness weight W moves ({mover}: {min(w_a, w_b):.4f} < {max(w_a, w_b):.4f})."
+        else:
+            mover = sat_a_id if sat_a_id < sat_b_id else sat_b_id
+            non_mover = sat_b_id if mover == sat_a_id else sat_a_id
+            reason = f"Exact weight tie ({w_a:.4f} == {w_b:.4f}); deterministic ID tie-breaker selects {mover}."
+
+        return {
+            "assigned_mover": mover,
+            "non_mover": non_mover,
+            "decision_reason": reason,
+            "dual_override": False,
+        }
 
 
 if __name__ == "__main__":
