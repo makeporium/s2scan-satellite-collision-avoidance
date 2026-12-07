@@ -48,6 +48,25 @@ class S2SCANApp {
     // Init 2D Canvas & 3D Globe visualizers
     setTimeout(() => {
       this.orbitVis = new OrbitVisualizer('orbitCanvas');
+      this.orbitVis.onTimeUpdate = (simTime) => {
+        const scrub = document.getElementById('sliderTimelineScrub');
+        if (scrub && document.activeElement !== scrub) {
+          scrub.value = simTime.toFixed(2);
+        }
+        const st = this.protocolEngine?.getState();
+        if (st && st.status !== 'AGREED' && st.status !== 'FALLBACK') {
+          const tcaBase = Number(this.currentScenario?.tcaSeconds || 94);
+          const hudTca = document.getElementById('hudTca');
+          if (hudTca) hudTca.textContent = `${Math.max(0, tcaBase * (1 - simTime / 0.78)).toFixed(1)} s`;
+        }
+      };
+      this.orbitVis.onPlayStateChange = (playing) => {
+        const btn = document.getElementById('btnResumePlay');
+        if (btn) btn.textContent = playing ? '⏸ PAUSE' : '▶ PLAY';
+      };
+      this.orbitVis.onPreviewCollisionChange = () => {
+        this.syncCollisionPreviewButton();
+      };
       this.orbitVis.setScenario(this.currentScenario);
       this.globeVis = new GlobeVisualizer('globeCanvas');
       this.globeVis.setScenario(this.currentScenario);
@@ -121,6 +140,11 @@ class S2SCANApp {
 
     // Reset button
     document.getElementById('btnReset')?.addEventListener('click', () => {
+      this._lastPlayedStateKey = null;
+      if (this.currentScenario && this.currentScenario._armedDropOverride) {
+        delete this.currentScenario.forceDropAtStage;
+        delete this.currentScenario._armedDropOverride;
+      }
       this.protocolEngine.reset();
       if (this.orbitVis) {
         this.orbitVis.setScenario(this.currentScenario);
@@ -137,11 +161,11 @@ class S2SCANApp {
       }
     });
 
-    // Quick Packet Drop Injection Button
+    // Quick Packet Drop Injection Button (arms deterministic drop at Stage 3)
     document.getElementById('btnInjectDrop')?.addEventListener('click', () => {
       const dropScenario = SIMULATION_SCENARIOS.find(s => s.id === 'scen_packet_loss');
       if (dropScenario) {
-        this.loadScenario(dropScenario);
+        this.loadScenario({ ...dropScenario, forceDropAtStage: 3, _armedDropOverride: true });
       }
     });
 
@@ -182,44 +206,54 @@ class S2SCANApp {
       this.orbitVis?.toggleVelocityVectors(e.target.checked);
     });
 
-    // 3. Timeline Scrubbing Slider
+    // 3. Timeline Scrubbing Slider & Play/Pause
     const scrub = document.getElementById('sliderTimelineScrub');
     scrub?.addEventListener('input', e => {
       const val = parseFloat(e.target.value);
       this.orbitVis?.setManualTime(val);
+      const tcaBase = Number(this.currentScenario?.tcaSeconds || 94);
       const hudTca = document.getElementById('hudTca');
-      if (hudTca) hudTca.textContent = `${(Math.max(0, 94.2 * (1 - val))).toFixed(1)} s`;
+      if (hudTca) hudTca.textContent = `${(Math.max(0, tcaBase * (1 - val / 0.78))).toFixed(1)} s`;
     });
 
     document.getElementById('btnResumePlay')?.addEventListener('click', () => {
-      this.orbitVis?.resumeAutoPlay();
+      this.orbitVis?.togglePlayPause();
+    });
+
+    document.getElementById('btnToggleCollisionPreview')?.addEventListener('click', () => {
+      if (!this.orbitVis) return;
+      if (!this.orbitVis.maneuverExecuted) {
+        this.orbitVis.simTime = 0.12;
+        this.orbitVis.resumeAutoPlay();
+      } else {
+        this.orbitVis.setPreviewCollision(!this.orbitVis.previewCollision);
+      }
+      this.syncCollisionPreviewButton();
     });
 
     // 4. Live Fuel Sliders
     const fuelA = document.getElementById('sliderFuelA');
     fuelA?.addEventListener('input', e => {
-      const val = parseInt(e.target.value);
+      const val = parseInt(e.target.value, 10);
       const lbl = document.getElementById('lblFuelA');
       if (lbl) lbl.textContent = `${val}%`;
       if (this.currentScenario?.satA) {
         this.currentScenario.satA.fuelRemainingPct = val;
         this.currentScenario.satA.fuelCategory = val < (100 / 3) ? 'LOW' : (val < (200 / 3) ? 'MEDIUM' : 'HIGH');
       }
-      this.renderSpacecraftShowcase();
-      this.updateUI();
+      this.syncCockpitToEngine();
     });
 
     const fuelB = document.getElementById('sliderFuelB');
     fuelB?.addEventListener('input', e => {
-      const val = parseInt(e.target.value);
+      const val = parseInt(e.target.value, 10);
       const lbl = document.getElementById('lblFuelB');
       if (lbl) lbl.textContent = `${val}%`;
       if (this.currentScenario?.satB) {
         this.currentScenario.satB.fuelRemainingPct = val;
         this.currentScenario.satB.fuelCategory = val < (100 / 3) ? 'LOW' : (val < (200 / 3) ? 'MEDIUM' : 'HIGH');
       }
-      this.renderSpacecraftShowcase();
-      this.updateUI();
+      this.syncCockpitToEngine();
     });
 
     // 5. Craft Classifications
@@ -230,9 +264,9 @@ class S2SCANApp {
         this.currentScenario.satA.isGEO = val === 'geo';
         this.currentScenario.satA.isDefunct = val === 'debris';
         this.currentScenario.satA.hasPropulsion = val !== 'debris';
+        this.currentScenario.satA.satClass = val === 'geo' ? 'GEO_COMMS' : (val === 'crewed' ? 'CREWED_VESSEL' : (val === 'debris' ? 'NON_MANEUVERABLE' : 'LEO_COMM'));
       }
-      this.renderSpacecraftShowcase();
-      this.updateUI();
+      this.syncCockpitToEngine();
     });
 
     document.getElementById('selClassB')?.addEventListener('change', e => {
@@ -242,15 +276,16 @@ class S2SCANApp {
         this.currentScenario.satB.isGEO = val === 'geo';
         this.currentScenario.satB.isDefunct = val === 'debris';
         this.currentScenario.satB.hasPropulsion = val !== 'debris';
+        this.currentScenario.satB.satClass = val === 'geo' ? 'GEO_COMMS' : (val === 'crewed' ? 'CREWED_VESSEL' : (val === 'debris' ? 'NON_MANEUVERABLE' : 'LEO_COMM'));
       }
-      this.renderSpacecraftShowcase();
-      this.updateUI();
+      this.syncCockpitToEngine();
     });
 
     // 6. TCA Countdown & Formula 4 Rubinstein Urgency
     const tcaSlider = document.getElementById('sliderTcaUrgency');
     tcaSlider?.addEventListener('input', e => {
-      const tca = parseInt(e.target.value);
+      const tca = parseInt(e.target.value, 10);
+      if (this.currentScenario) this.currentScenario.tcaSeconds = tca;
       const lbl = document.getElementById('lblTcaSlider');
       if (lbl) lbl.textContent = `${tca}s`;
       const hudTca = document.getElementById('hudTca');
@@ -260,6 +295,7 @@ class S2SCANApp {
       const discount = (Math.exp(-15 / tca) * 100).toFixed(1);
       const lblDisc = document.getElementById('lblDiscountVal');
       if (lblDisc) lblDisc.textContent = `${discount}%`;
+      this.syncCockpitToEngine();
     });
 
     // 7. Maneuver Burn Vector Segmented Buttons
@@ -268,6 +304,8 @@ class S2SCANApp {
         document.querySelectorAll('.btn-seg').forEach(b => b.classList.remove('active'));
         btn.classList.add('active');
         const dir = btn.getAttribute('data-dir');
+        this.phase2Config.maneuverDirection = dir;
+        this.protocolEngine?.setPhase2Config(this.phase2Config);
         this.orbitVis?.setManeuverDirection(dir);
         this.refreshSgp4Trajectory();
       });
@@ -361,21 +399,35 @@ class S2SCANApp {
         console.warn('Backend solve fallback', e);
       }
 
-      const who = (pySolve?.mover === 'SATELLITE_A' || (!pySolve && fuelA >= fuelB)) ? 'satA' : 'satB';
+      const moverRaw = pySolve?.mover;
+      let who = 'satA';
+      if (moverRaw === 'NEITHER_CAN_MOVE' || moverRaw === 'NEITHER') {
+        who = 'none';
+      } else if (moverRaw === 'SATELLITE_B') {
+        who = 'satB';
+      } else if (moverRaw === 'SATELLITE_A') {
+        who = 'satA';
+      } else {
+        who = fuelA >= fuelB ? 'satA' : 'satB';
+      }
       this.orbitVis?.setWhoManeuvers(who);
-      this.orbitVis?.setManeuverExecuted(true);
+      if (who === 'none') {
+        this.orbitVis?.setManeuverExecuted(false);
+      } else {
+        this.orbitVis?.playManeuver();
+      }
       const badge = document.getElementById('protocolStatusBadge');
       if (badge) {
         badge.textContent = pySolve
-          ? `STATUS: PYTHON NASH SOLVED (${pySolve.mover} BURNS | Product: ${pySolve.nash_product.toFixed(2)})`
+          ? `STATUS: PYTHON NASH SOLVED (${pySolve.mover} | Product: ${pySolve.nash_product.toFixed(2)})`
           : `STATUS: NASH SOLVED (${who.toUpperCase()} BURNS)`;
-        badge.className = 'status-badge badge-agreed';
+        badge.className = `status-badge ${who === 'none' ? 'badge-failed' : 'badge-agreed'}`;
       }
     });
 
     document.getElementById('btnForceSatA')?.addEventListener('click', () => {
       this.orbitVis?.setWhoManeuvers('satA');
-      this.orbitVis?.setManeuverExecuted(true);
+      this.orbitVis?.playManeuver();
       const badge = document.getElementById('protocolStatusBadge');
       if (badge) {
         badge.textContent = 'STATUS: MANUAL OVERRIDE (SAT A BURNS)';
@@ -385,7 +437,7 @@ class S2SCANApp {
 
     document.getElementById('btnForceSatB')?.addEventListener('click', () => {
       this.orbitVis?.setWhoManeuvers('satB');
-      this.orbitVis?.setManeuverExecuted(true);
+      this.orbitVis?.playManeuver();
       const badge = document.getElementById('protocolStatusBadge');
       if (badge) {
         badge.textContent = 'STATUS: MANUAL OVERRIDE (SAT B BURNS)';
@@ -396,7 +448,9 @@ class S2SCANApp {
     document.getElementById('btnTestCollision')?.addEventListener('click', () => {
       this.orbitVis?.setWhoManeuvers('none');
       this.orbitVis?.setManeuverExecuted(false);
-      this.orbitVis?.setManualTime(0.85);
+      this.orbitVis?.setPreviewCollision(true);
+      this.orbitVis?.setManualTime(0.80);
+      this.syncCollisionPreviewButton();
       const badge = document.getElementById('protocolStatusBadge');
       if (badge) {
         badge.textContent = 'STATUS: COLLISION IMPACT TEST!';
@@ -522,25 +576,54 @@ class S2SCANApp {
     });
   }
 
+  async syncCockpitToEngine() {
+    if (!this.currentScenario) return;
+    if (this.protocolEngine && this.protocolEngine.status === 'READY') {
+      this.protocolEngine.scenario = this.currentScenario;
+      this.protocolEngine.initAgents();
+    }
+    if (this.orbitVis && !this.orbitVis.maneuverExecuted) {
+      this.orbitVis.setScenario(this.currentScenario);
+    }
+    this.renderSpacecraftShowcase();
+    this.renderGameTheoryStudio();
+    this.updateUI();
+    try {
+      this.currentScenarioEval = await backendClient.evaluateScenario(this.currentScenario.id, this.currentScenario);
+      this.renderSpacecraftShowcase();
+      this.updateUI();
+    } catch (err) {
+      console.warn('Cockpit backend sync fallback:', err);
+    }
+  }
+
   async loadScenario(scenario) {
-    this.currentScenario = scenario;
+    // Shallow-clone so interactive Cockpit edits don't corrupt preset definitions permanently
+    const cloned = {
+      ...scenario,
+      satA: { ...scenario.satA },
+      satB: { ...scenario.satB },
+      satC: scenario.satC ? { ...scenario.satC } : undefined
+    };
+    this.currentScenario = cloned;
     this.currentScenarioEval = null; // Clear old eval
+    this._lastPlayedStateKey = null;
     const selector = document.getElementById('scenarioSelector');
-    if (selector && selector.value !== scenario.id) selector.value = scenario.id;
+    if (selector && selector.value !== cloned.id) selector.value = cloned.id;
 
     // Sync Cockpit sliders & selectors with the loaded scenario immediately
-    const sA = scenario.satA;
-    const sB = scenario.satB;
+    const sA = cloned.satA;
+    const sB = cloned.satB;
     const sliderFuelA = document.getElementById('sliderFuelA');
     const lblFuelA = document.getElementById('lblFuelA');
     if (sliderFuelA) {
-      sliderFuelA.value = sA.fuelRemainingPct || 75;
+      sliderFuelA.value = sA.fuelRemainingPct ?? 75;
       if (lblFuelA) lblFuelA.textContent = `${sliderFuelA.value}%`;
     }
     const sliderFuelB = document.getElementById('sliderFuelB');
     const lblFuelB = document.getElementById('lblFuelB');
     if (sliderFuelB) {
-      sliderFuelB.value = sB.fuelRemainingPct || 25;
+      sliderFuelB.value = sB.fuelRemainingPct ?? 25;
       if (lblFuelB) lblFuelB.textContent = `${sliderFuelB.value}%`;
     }
     const selClassA = document.getElementById('selClassA');
@@ -551,23 +634,45 @@ class S2SCANApp {
     if (selClassB) {
       selClassB.value = sB.isCrewed ? 'crewed' : (sB.isGEO ? 'geo' : (sB.isDefunct ? 'debris' : 'commercial'));
     }
+    const tcaVal = cloned.tcaSeconds ?? 94;
     const sliderTca = document.getElementById('sliderTcaUrgency');
     const lblTca = document.getElementById('lblTcaSlider');
     if (sliderTca) {
-      sliderTca.value = scenario.tcaSeconds || 94;
-      if (lblTca) lblTca.textContent = `${scenario.tcaSeconds || 94}s`;
+      sliderTca.value = tcaVal;
+      if (lblTca) lblTca.textContent = `${tcaVal}s`;
+    }
+    const lblDisc = document.getElementById('lblDiscountVal');
+    if (lblDisc) {
+      lblDisc.textContent = `${(Math.exp(-15 / Math.max(1, tcaVal)) * 100).toFixed(1)}%`;
     }
 
-    this.protocolEngine = new S2SCANProtocolEngine(scenario);
+    // Sync Phase-2 BAA & Reputation Cockpit controls cleanly per scenario
+    const defaultObsBurn = cloned.id === 'scen_byzantine_liar';
+    this.phase2Config.observedBurnB = defaultObsBurn;
+    this.phase2Config.reputationB = cloned.satB?.reputationScore ?? 1.0;
+    const chkObs = document.getElementById('chkObservedBurnB');
+    if (chkObs) chkObs.checked = defaultObsBurn;
+    const sliderRep = document.getElementById('sliderPeerReputation');
+    const lblRepVal = document.getElementById('lblPeerTrustVal');
+    const lblStrikes = document.getElementById('lblPeerStrikes');
+    if (sliderRep) sliderRep.value = String(this.phase2Config.reputationB);
+    if (lblRepVal) {
+      lblRepVal.textContent = Number(this.phase2Config.reputationB).toFixed(2);
+      lblRepVal.style.color = '#22c55e';
+    }
+    if (lblStrikes) lblStrikes.textContent = '0 / 5 strikes';
+
+    this.protocolEngine = new S2SCANProtocolEngine(cloned);
     this.protocolEngine.setPhase2Config(this.phase2Config);
     this.protocolEngine.onUpdate(state => this.handleProtocolUpdate(state));
 
     if (this.orbitVis) {
-      this.orbitVis.setScenario(scenario);
+      this.orbitVis.setScenario(cloned);
       this.orbitVis.setManeuverExecuted(false);
+      this.syncCollisionPreviewButton();
     }
     if (this.globeVis) {
-      this.globeVis.setScenario(scenario);
+      this.globeVis.setScenario(cloned);
     }
 
     // Render immediately using local calculations so there is ZERO UI freeze
@@ -578,7 +683,12 @@ class S2SCANApp {
 
     // Fetch authentic Python 3.12 calculations + real SGP4+RK4 trajectory in background
     try {
-      this.currentScenarioEval = await backendClient.evaluateScenario(scenario.id, scenario);
+      this.currentScenarioEval = await backendClient.evaluateScenario(cloned.id, cloned);
+      if (this.currentScenario?.id === cloned.id && this.currentScenarioEval?.assigned_mover) {
+        const mv = this.currentScenarioEval.assigned_mover;
+        const slot = mv === cloned.satB.satelliteId ? 'satB' : (mv === cloned.satA.satelliteId ? 'satA' : 'none');
+        this.orbitVis?.setWhoManeuvers(slot);
+      }
       this.renderSpacecraftShowcase();
       this.renderGameTheoryStudio();
       this.updateUI();
@@ -627,11 +737,63 @@ class S2SCANApp {
   }
 
   handleProtocolUpdate(state) {
+    // Sync freshly recorded Python reputation strikes/trust back into Cockpit controls
+    const rep = state.pythonTelemetry?.reputation;
+    if (rep && typeof rep.trust_score === 'number') {
+      this.phase2Config.reputationB = rep.trust_score;
+      const sliderRep = document.getElementById('sliderPeerReputation');
+      const lblRepVal = document.getElementById('lblPeerTrustVal');
+      const lblStrikes = document.getElementById('lblPeerStrikes');
+      if (sliderRep) sliderRep.value = String(rep.trust_score);
+      if (lblRepVal) {
+        lblRepVal.textContent = rep.trust_score.toFixed(2);
+        lblRepVal.style.color = rep.strikes >= 5 ? '#ef4444' : (rep.strikes >= 1 ? '#f59e0b' : '#22c55e');
+      }
+      if (lblStrikes) lblStrikes.textContent = `${rep.strikes} / 5 strikes${rep.flagged ? ' (FLAGGED)' : ''}`;
+    }
+
     this.updateUI();
 
-    // If stage 6 verified or agreed, tell orbit visualizer to divert
-    if (state.currentStageIndex >= 5 && state.status === 'AGREED') {
-      if (this.orbitVis) this.orbitVis.setManeuverExecuted(true);
+    const stateKey = `${this.currentScenario?.id}:${state.status}:${state.currentStageIndex}`;
+    if ((state.currentStageIndex >= 5 && state.status === 'AGREED') || state.status === 'FALLBACK') {
+      let slot = state.sessionData?.solution?.moverSlot;
+      if (state.status === 'FALLBACK') {
+        slot = state.sessionData?.fallbackMoverSlot || 'both';
+      } else if (!slot) {
+        const mover = state.sessionData?.solution?.assignedMover || state.pythonTelemetry?.nash_mover;
+        slot = mover === state.agentB?.satelliteId ? 'satB' : (mover === state.agentA?.satelliteId ? 'satA' : 'none');
+      }
+      if (this.orbitVis && this._lastPlayedStateKey !== stateKey) {
+        this._lastPlayedStateKey = stateKey;
+        const moverObj = slot === 'satB' ? state.agentB : state.agentA;
+        this.orbitVis.setResolvedTelemetry({
+          missMeters: state.pythonTelemetry?.miss_distance_m ?? null,
+          deltaV: Number(moverObj?.deltaVRequired || 0.45)
+        });
+        this.orbitVis.setWhoManeuvers(slot);
+        if (slot !== 'none') {
+          this.orbitVis.playManeuver();
+          this.refreshSgp4Trajectory();
+        } else {
+          this.orbitVis.setManeuverExecuted(false);
+        }
+        this.syncCollisionPreviewButton();
+      }
+    }
+  }
+
+  syncCollisionPreviewButton() {
+    const btn = document.getElementById('btnToggleCollisionPreview');
+    if (!btn || !this.orbitVis) return;
+    if (!this.orbitVis.maneuverExecuted) {
+      btn.textContent = '⚠ Collision Preview (No S2SCAN)';
+      btn.classList.remove('active');
+    } else if (this.orbitVis.previewCollision) {
+      btn.textContent = '✓ Back to S2SCAN Safe Path';
+      btn.classList.add('active');
+    } else {
+      btn.textContent = '⚠ Show Collision (No S2SCAN)';
+      btn.classList.remove('active');
     }
   }
 
@@ -658,10 +820,13 @@ class S2SCANApp {
     // 2. Update Protocol Status Badge
     const badge = document.getElementById('protocolStatusBadge');
     if (badge) {
-      if (pyTel && pyTel.nash_mover) {
+      if (state.status === 'READY' && this.currentScenario?.forceDropAtStage) {
+        const presetLabel = this.currentScenario._armedDropOverride ? 'DROP ARMED (STAGE 3) — CLICK AUTO RUN' : 'LINK FAULT SCENARIO (DROPS STAGE 3)';
+        badge.innerHTML = `STATUS: READY <span style="font-size: 10px; color: var(--accent-amber); font-weight: 700; margin-left: 6px;">[${presetLabel}]</span>`;
+      } else if (pyTel && pyTel.nash_mover) {
         badge.innerHTML = `STATUS: ${state.status} <span style="font-size: 10px; color: var(--accent-green); font-weight: 700; margin-left: 6px;">[PYTHON 3.12: ${pyTel.nash_mover}]</span>`;
       } else if (this.currentScenarioEval && this.currentScenarioEval.assigned_mover) {
-        badge.innerHTML = `STATUS: READY <span style="font-size: 10px; color: var(--accent-blue); font-weight: 700; margin-left: 6px;">[PYTHON 3.12: ${this.currentScenarioEval.assigned_mover}]</span>`;
+        badge.innerHTML = `STATUS: ${state.status} <span style="font-size: 10px; color: var(--accent-blue); font-weight: 700; margin-left: 6px;">[PYTHON 3.12: ${this.currentScenarioEval.assigned_mover}]</span>`;
       } else {
         badge.textContent = `STATUS: ${state.status}`;
       }
@@ -683,9 +848,16 @@ class S2SCANApp {
     const hudTca = document.getElementById('hudTca');
     const hudMiss = document.getElementById('hudMiss');
     const hudPc = document.getElementById('hudPc');
-    if (hudTca) hudTca.textContent = pyTel && pyTel.tca_seconds !== undefined ? `${pyTel.tca_seconds.toFixed(1)} s` : `${this.currentScenario.tcaSeconds}s`;
-    if (hudMiss) hudMiss.textContent = pyTel && pyTel.miss_distance_m !== undefined ? `${pyTel.miss_distance_m.toFixed(1)} m` : `${this.currentScenario.missDistanceMeters}m`;
-    if (hudPc) hudPc.textContent = pyTel && pyTel.collision_probability !== undefined ? pyTel.collision_probability.toExponential(3) : this.currentScenario.pcValue;
+    const isResolved = state.status === 'AGREED' || state.status === 'FALLBACK';
+    if (hudTca) hudTca.textContent = pyTel && pyTel.tca_seconds !== undefined ? `${pyTel.tca_seconds.toFixed(1)} s` : `${this.currentScenario.tcaSeconds} s`;
+    if (hudMiss) {
+      hudMiss.textContent = pyTel && pyTel.miss_distance_m !== undefined ? `${pyTel.miss_distance_m.toFixed(1)} m` : `${this.currentScenario.missDistanceMeters} m`;
+      hudMiss.className = `cs-val ${isResolved ? 'highlight-success' : 'highlight-danger'}`;
+    }
+    if (hudPc) {
+      hudPc.textContent = pyTel && pyTel.collision_probability !== undefined ? pyTel.collision_probability.toExponential(3) : this.currentScenario.pcValue;
+      hudPc.className = `cs-val ${isResolved ? 'highlight-success' : 'highlight-danger'}`;
+    }
 
     // 6. Update Message Trace Log
     this.renderMessageLog(state.messageLog);

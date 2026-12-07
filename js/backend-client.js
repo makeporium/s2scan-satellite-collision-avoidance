@@ -10,6 +10,7 @@ export class S2SCANBackendClient {
     this.latencyMs = 0;
     this.serverInfo = null;
     this.listeners = [];
+    this._consecutiveStatusFailures = 0;
   }
 
   onStatusChange(callback) {
@@ -35,7 +36,7 @@ export class S2SCANBackendClient {
     const t0 = performance.now();
     try {
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 2500);
+      const timeoutId = setTimeout(() => controller.abort(), 3500);
 
       const res = await fetch(`${this.baseUrl}/api/status`, {
         signal: controller.signal
@@ -43,17 +44,26 @@ export class S2SCANBackendClient {
       clearTimeout(timeoutId);
 
       if (res.ok) {
+        this._consecutiveStatusFailures = 0;
         this.latencyMs = Math.round(performance.now() - t0);
         this.serverInfo = await res.json();
         this.isOnline = true;
       } else {
-        this.isOnline = false;
-        this.serverInfo = null;
+        this._consecutiveStatusFailures += 1;
+        if (this._consecutiveStatusFailures >= 2) {
+          this.isOnline = false;
+          this.serverInfo = null;
+        }
       }
     } catch (err) {
-      this.isOnline = false;
-      this.serverInfo = null;
-      this.latencyMs = -1;
+      if (err?.name !== 'AbortError') {
+        this._consecutiveStatusFailures += 1;
+        if (this._consecutiveStatusFailures >= 2) {
+          this.isOnline = false;
+          this.serverInfo = null;
+          this.latencyMs = -1;
+        }
+      }
     }
 
     this.notifyStatus();

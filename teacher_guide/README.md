@@ -19,7 +19,8 @@ This folder is structured as a **progressive, self-contained course** designed f
 | **Part 3** | [03_THEORY_PROTOCOLS_AND_MATHEMATICS.md](./03_THEORY_PROTOCOLS_AND_MATHEMATICS.md) | Complete walkthrough of the 6-stage protocol, Fairness Formula, Behavioral Admissibility Attestation (BAA) & Residual Lie Space $R(O)$, Pedersen Fiat-Shamir ZKP, State-Dependent Safe-Abort (PSA/ISA/AI proofs), and Peer Reputation. |
 | **Part 4** | [04_DATASETS_SIMULATIONS_AND_RESULTS.md](./04_DATASETS_SIMULATIONS_AND_RESULTS.md) | Every dataset (CelesTrak SGP4 TLEs, Space-Track/Kelvins schemas, deterministic 200k simulations), Tables 4–9, Figures 4–8, Section 5.9 SHA-256 verification, ethical trade-offs, and honest limitations. |
 | **Part 5** | [05_SYSTEM_ARCHITECTURE_AND_CODEBASE.md](./05_SYSTEM_ARCHITECTURE_AND_CODEBASE.md) | Module-by-module code map (FastAPI, Python crypto/ZKP/BAA/Safe-Abort/Reputation/Registry, UDP binary CCSDS sockets, SGP4 + RK4 $J_2$ physics), plus an honest Real-vs-Modeled breakdown. |
-| **Part 6** | [06_WEB_DASHBOARD_WALKTHROUGH.md](./06_WEB_DASHBOARD_WALKTHROUGH.md) | How to launch the dashboard (`python backend/server.py`) and a **complete visual tour of every tab, slider, radar view, 3D globe, popup, and 5 live teacher demonstrations**. |
+| **Part 6** | [06_WEB_DASHBOARD_WALKTHROUGH.md](./06_WEB_DASHBOARD_WALKTHROUGH.md) | How to launch the dashboard (`python backend/server.py`) and a **complete visual tour of every tab, slider, radar view, 3D globe, popup, and reference summary**. |
+| **Part 7** | [07_TEACHER_LIVE_DEMONSTRATION_SCRIPT.md](./07_TEACHER_LIVE_DEMONSTRATION_SCRIPT.md) | **Live presentation & teacher demo script**: what to click, what to say at every step, how to compare Baseline Collision (`No S2SCAN`) vs. Diverted Safe Orbit (`S2SCAN Active`), and rapid viva examiner Q&A. |
 
 ---
 

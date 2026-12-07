@@ -3,6 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='5' fill='%230b1b36'/%3E%3Ccircle cx='12' cy='12' r='6' fill='none' stroke='%2338bdf8' stroke-width='2'/%3E%3Ccircle cx='12' cy='12' r='2' fill='%2322c55e'/%3E%3C/svg%3E">
   <title>S2SCAN: Autonomous Satellite Collision Avoidance Protocol &amp; Simulator</title>
   <meta name="description" content="Aerospace-grade decentralized peer-to-peer collision avoidance protocol for cross-operator satellites using zero-knowledge privacy, game-theoretic bargaining, and BFT fallbacks.">
 
@@ -229,7 +230,8 @@
               <div class="timeline-scrub-bar">
                 <span class="t-scrub-label">Scrub Timeline:</span>
                 <input type="range" id="sliderTimelineScrub" min="0.05" max="0.95" step="0.01" value="0.1" class="timeline-slider">
-                <button id="btnResumePlay" class="btn-tool-sm btn-tool-play" title="Resume Real-Time Animation">▶ PLAY</button>
+                <button id="btnResumePlay" class="btn-tool-sm btn-tool-play" title="Pause / Replay Orbital Pass">⏸ PAUSE</button>
+                <button id="btnToggleCollisionPreview" class="btn-tool-sm btn-tool-compare" title="Compare Baseline Collision (No S2SCAN) vs Diverted Safe Path">⚠ Show Collision (No S2SCAN)</button>
               </div>
 
               <div class="canvas-footer-stats">
@@ -300,7 +302,7 @@
                     </div>
                     <div class="param-row">
                       <label>Propellant Fuel: <span id="lblFuelA" class="val-pill">78%</span></label>
-                      <input type="range" id="sliderFuelA" min="1" max="100" value="78" class="cockpit-slider">
+                      <input type="range" id="sliderFuelA" min="0" max="100" value="78" class="cockpit-slider">
                     </div>
                     <div class="param-row">
                       <label>Craft Classification:</label>
@@ -321,7 +323,7 @@
                     </div>
                     <div class="param-row">
                       <label>Propellant Fuel: <span id="lblFuelB" class="val-pill">24%</span></label>
-                      <input type="range" id="sliderFuelB" min="1" max="100" value="24" class="cockpit-slider">
+                      <input type="range" id="sliderFuelB" min="0" max="100" value="24" class="cockpit-slider">
                     </div>
                     <div class="param-row">
                       <label>Craft Classification:</label>

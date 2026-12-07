@@ -95,7 +95,11 @@ export class S2SCANProtocolEngine {
       return this.getState();
     }
 
-    const dropTriggered = (this.scenario.packetLossProb > 0 && Math.random() < this.scenario.packetLossProb) || !!this.scenario.forcePacketDrop;
+    const dropStage = this.scenario.forceDropAtStage;
+    const dropTriggered =
+      (dropStage && (this.currentStageIndex + 1) === dropStage) ||
+      (!dropStage && this.scenario.packetLossProb > 0 && Math.random() < this.scenario.packetLossProb) ||
+      !!this.scenario.forcePacketDrop;
 
     // Call Python FastAPI Backend for genuine Python 3.12 BAA, Fairness & Safe-Abort verification
     let pyStep = null;
@@ -323,14 +327,25 @@ export class S2SCANProtocolEngine {
     };
 
     const solution = S2SCANGameTheory.solveBilateralNegotiation(this.agentA, satBDisclosed);
+    let resolvedSlot = solution.assignedMover === this.agentB.satelliteId ? 'satB' : 'satA';
     if (tel) {
       solution.weightA.totalWeight = typeof tel.cost_a === 'number' ? tel.cost_a.toFixed(4) : tel.cost_a;
       solution.weightB.totalWeight = typeof tel.cost_b === 'number' ? tel.cost_b.toFixed(4) : tel.cost_b;
-      solution.assignedMover = tel.nash_mover === 'SATELLITE_A' ? this.agentA.satelliteId : (tel.nash_mover === 'SATELLITE_B' ? this.agentB.satelliteId : tel.nash_mover);
+      if (tel.nash_mover === 'SATELLITE_A' || tel.nash_mover === this.agentA.satelliteId) {
+        solution.assignedMover = this.agentA.satelliteId;
+        resolvedSlot = 'satA';
+      } else if (tel.nash_mover === 'SATELLITE_B' || tel.nash_mover === this.agentB.satelliteId) {
+        solution.assignedMover = this.agentB.satelliteId;
+        resolvedSlot = 'satB';
+      } else {
+        solution.assignedMover = tel.nash_mover;
+        resolvedSlot = 'none';
+      }
       solution.nashProduct = tel.nash_product;
       solution.discountFactor = tel.discount_factor;
       solution.evaluatedBy = 'Python Phase-2 (BAA + Section 5.7.1 Fairness)';
     }
+    solution.moverSlot = resolvedSlot;
 
     this.sessionData.solution = solution;
     const mover = solution.assignedMover;
@@ -460,19 +475,24 @@ export class S2SCANProtocolEngine {
   async executeStage6_Verify(pyStep = null) {
     const mover = this.sessionData.solution.assignedMover;
     const pyTel = pyStep?.telemetry;
+    const moverAgent = mover === this.agentB.satelliteId ? this.agentB : this.agentA;
+    const dvUsed = Number(moverAgent?.deltaVRequired || 0.45).toFixed(2);
+    const dirLabel = (this.phase2Config.maneuverDirection || 'radial').toUpperCase();
+    const thrusterKind = moverAgent?.isCrewed ? 'Draco Quad Hypergolic' : 'Hall-Effect Ion Thruster';
 
     // Simulate thruster firing
     this.addLog(
       'THRUSTER_BURN_EXECUTED',
       mover,
       'GROUND_AND_PEER',
-      `Thruster Burn Executed by ${mover}: Delta-V = 0.48 m/s in Radial-Out direction. Attitude re-aligned.`,
-      { burnDuration: '14.2s', thrusterType: 'Hall Effect Ion Thruster', fuelConsumedKg: '0.12 kg' }
+      `Thruster Burn Executed by ${mover}: Δv = ${dvUsed} m/s in ${dirLabel} direction. Attitude re-aligned.`,
+      { burnDuration: `${(Number(dvUsed) * 28.5).toFixed(1)}s`, thrusterType: thrusterKind, fuelConsumedKg: `${(Number(dvUsed) * 0.26).toFixed(2)} kg` }
     );
 
     // Post-burn orbital re-computation (from Python if available)
-    const newMissDistance = pyTel ? `${pyTel.miss_distance_m}m` : `${this.scenario.missDistanceMeters + 4650}m`;
-    const newPc = pyTel ? pyTel.collision_probability.toExponential(2) : '1.12e-09';
+    const fallbackMiss = Math.round(Number(this.scenario.missDistanceMeters || 142) + 4850 + Number(dvUsed) * 900);
+    const newMissDistance = pyTel ? `${pyTel.miss_distance_m}m` : `${fallbackMiss}m`;
+    const newPc = pyTel ? pyTel.collision_probability.toExponential(2) : '1.10e-9';
 
     this.addLog(
       'CONJUNCTION_RESOLVED',
@@ -515,6 +535,11 @@ export class S2SCANProtocolEngine {
           : `Both satellites execute symmetric mutual burn m=${m.toFixed(2)} (total ${ (2 * m).toFixed(1) }x honest cost).`;
       }
     }
+
+    this.sessionData.fallbackMoverSlot =
+      reason === 'DEADLOCK'
+        ? 'none'
+        : (this.phase2Config.fallbackMode === 'inclination' ? 'satB' : 'both');
 
     this.addLog(
       'SAFE_ABORT_SUPERVISOR',

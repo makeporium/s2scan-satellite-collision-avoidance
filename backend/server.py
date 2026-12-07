@@ -306,8 +306,11 @@ def evaluate_scenario(req: ScenarioEvalRequest):
                 "delta_v_required": client_a.get("deltaVRequired", sat_a_props["delta_v_required"]),
                 "mission_priority": client_a.get("missionPriority", sat_a_props["mission_priority"]),
                 "is_geo": client_a.get("isGEO", False),
+                "has_itu_constraint": client_a.get("hasITUConstraint", client_a.get("isGEO", False)),
                 "is_crewed": client_a.get("isCrewed", False),
                 "is_defunct": client_a.get("isDefunct", False),
+                "is_formation": client_a.get("isFormation", sat_a_props.get("is_formation", False)),
+                "has_propulsion": client_a.get("hasPropulsion", not client_a.get("isDefunct", False)),
                 "formation_coupling_multiplier": client_a.get("formationCouplingMultiplier", 1.0)
             }
         if client_b:
@@ -318,13 +321,16 @@ def evaluate_scenario(req: ScenarioEvalRequest):
                 "delta_v_required": client_b.get("deltaVRequired", sat_b_props["delta_v_required"]),
                 "mission_priority": client_b.get("missionPriority", sat_b_props["mission_priority"]),
                 "is_geo": client_b.get("isGEO", False),
+                "has_itu_constraint": client_b.get("hasITUConstraint", client_b.get("isGEO", False)),
                 "is_crewed": client_b.get("isCrewed", False),
                 "is_defunct": client_b.get("isDefunct", False),
+                "is_formation": client_b.get("isFormation", sat_b_props.get("is_formation", False)),
+                "has_propulsion": client_b.get("hasPropulsion", not client_b.get("isDefunct", False)),
                 "formation_coupling_multiplier": client_b.get("formationCouplingMultiplier", 1.0),
                 "lies_about_fuel": client_b.get("liesAboutFuel", False)
             }
 
-    tca = scenario.get("tca_seconds", 94.0)
+    tca = float((req.scenario_data or {}).get("tcaSeconds", scenario.get("tca_seconds", 94.0)))
     gim = S2SCANGIMEngine(tca_seconds=tca, lambda_urgency=15.0)
 
     fa = S2SCANGIMEngine.calculate_fairness_weight(
@@ -364,10 +370,13 @@ def evaluate_scenario(req: ScenarioEvalRequest):
         cost_b * 20.0 if not math.isinf(cost_b) else cost_b,
     )
 
-    v_rel = scenario.get("relative_speed_km_s", 14.8)
+    v_rel = float((req.scenario_data or {}).get("relativeSpeedKmS", scenario.get("relative_speed_km_s", 14.8)))
     kinetic_energy_gj = round(0.5 * 500.0 * ((v_rel * 1000.0) ** 2) / 1e9, 2)
-    pc = scenario.get("collision_probability", 1.84e-3)
-    miss_dist = scenario.get("miss_distance_m", 142.0)
+    try:
+        pc = float((req.scenario_data or {}).get("pcValue", scenario.get("collision_probability", 1.84e-3)))
+    except (TypeError, ValueError):
+        pc = float(scenario.get("collision_probability", 1.84e-3))
+    miss_dist = float((req.scenario_data or {}).get("missDistanceMeters", scenario.get("miss_distance_m", 142.0)))
 
     # NASA threat assessment classification
     if pc >= 1e-3 or miss_dist < 100 or sat_b_props.get("is_crewed") or sat_b_props.get("is_defunct"):
@@ -380,7 +389,7 @@ def evaluate_scenario(req: ScenarioEvalRequest):
         threat_level = "ELEVATED CONJUNCTION WATCH"
         threat_color = "#ffd60a"
 
-    return {
+    return _sanitize_json_safe({
         "scenario_id": req.scenario_id,
         "name": scenario["name"],
         "category": scenario["category"],
@@ -404,7 +413,22 @@ def evaluate_scenario(req: ScenarioEvalRequest):
         "is_byzantine": sat_b_props.get("lies_about_fuel", False) or (req.scenario_id == "scen_byzantine_liar"),
         "sat_a": sat_a_props,
         "sat_b": sat_b_props
-    }
+    })
+
+
+def _sanitize_json_safe(obj: Any) -> Any:
+    """Recursively replace non-finite floats (inf/-inf/nan) so Starlette JSON serialization never fails."""
+    if isinstance(obj, float):
+        if math.isinf(obj):
+            return "INFINITY (CONSTRAINED)"
+        if math.isnan(obj):
+            return 0.0
+        return obj
+    if isinstance(obj, dict):
+        return {k: _sanitize_json_safe(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_sanitize_json_safe(v) for v in obj]
+    return obj
 
 
 # ----------------------------------------------------
@@ -435,9 +459,14 @@ def execute_protocol_step(req: ProtocolStepRequest):
     scenario = get_scenario_by_id(req.scenario_id)
 
     next_stage = (req.current_stage + 1) if req.current_stage < 6 else 1
-    tca_seconds = scenario["tca_seconds"]
-    miss_dist = scenario["miss_distance_m"]
-    pc = scenario["collision_probability"]
+    sc_data = req.scenario_data or {}
+    tca_seconds = float(sc_data.get("tcaSeconds", scenario["tca_seconds"]))
+    miss_dist = float(sc_data.get("missDistanceMeters", scenario["miss_distance_m"]))
+    try:
+        pc = float(sc_data.get("pcValue", scenario["collision_probability"]))
+    except (TypeError, ValueError):
+        pc = float(scenario["collision_probability"])
+    v_rel_val = float(sc_data.get("relativeSpeedKmS", scenario["relative_speed_km_s"]))
 
     sat_a_props = dict(scenario["sat_a"])
     sat_b_props = dict(scenario["sat_b"])
@@ -456,6 +485,7 @@ def execute_protocol_step(req: ProtocolStepRequest):
                     "has_itu_constraint": client_a.get("hasITUConstraint", client_a.get("isGEO", sat_a_props.get("is_geo", False))),
                     "is_crewed": client_a.get("isCrewed", sat_a_props.get("is_crewed", False)),
                     "is_defunct": client_a.get("isDefunct", sat_a_props.get("is_defunct", False)),
+                    "has_propulsion": client_a.get("hasPropulsion", not client_a.get("isDefunct", sat_a_props.get("is_defunct", False))),
                     "is_formation": client_a.get("isFormation", sat_a_props.get("is_formation", False)),
                     "formation_coupling_multiplier": client_a.get("formationCouplingMultiplier", sat_a_props.get("formation_coupling_multiplier", 1.0)),
                     "recovery_cost": client_a.get("recoveryCost", sat_a_props.get("recovery_cost", 0.35)),
@@ -473,6 +503,7 @@ def execute_protocol_step(req: ProtocolStepRequest):
                     "has_itu_constraint": client_b.get("hasITUConstraint", client_b.get("isGEO", sat_b_props.get("is_geo", False))),
                     "is_crewed": client_b.get("isCrewed", sat_b_props.get("is_crewed", False)),
                     "is_defunct": client_b.get("isDefunct", sat_b_props.get("is_defunct", False)),
+                    "has_propulsion": client_b.get("hasPropulsion", not client_b.get("isDefunct", sat_b_props.get("is_defunct", False))),
                     "is_formation": client_b.get("isFormation", sat_b_props.get("is_formation", False)),
                     "formation_coupling_multiplier": client_b.get("formationCouplingMultiplier", sat_b_props.get("formation_coupling_multiplier", 1.0)),
                     "recovery_cost": client_b.get("recoveryCost", sat_b_props.get("recovery_cost", 0.35)),
@@ -491,9 +522,9 @@ def execute_protocol_step(req: ProtocolStepRequest):
     is_byzantine = bool(req.byzantine_injected or sat_b_props.get("lies_about_fuel", False) or (req.scenario_id == "scen_byzantine_liar"))
     declared_cat_b = "LOW" if is_byzantine else true_cat_b
 
-    # Configure session peer reputation if slider/strikes provided
+    # Configure session peer reputation at pre-reveal stages (do not wipe Stage-4 BAA strike on Stage 5/6)
     sat_b_id = sat_b_props["satellite_id"]
-    if req.reputation_b is not None or req.strikes_b is not None:
+    if (req.reputation_b is not None or req.strikes_b is not None) and next_stage <= 3:
         SESSION_REPUTATION.set_peer_trust(sat_b_id, trust_score=req.reputation_b, strikes=req.strikes_b)
 
     # BAA evaluation (Stage 4+ checks claim against independent lower bound)
@@ -635,7 +666,7 @@ def execute_protocol_step(req: ProtocolStepRequest):
         1: {
             "title": "Stage 1: Discover",
             "desc": f"Onboard conjunction watch triggered between {sat_a_props['satellite_id']} and {sat_b_id}.",
-            "action": f"Link opened. Miss distance {miss_dist} m, Pc={pc:.2e}, v_rel={scenario['relative_speed_km_s']} km/s.",
+            "action": f"Link opened. Miss distance {miss_dist:.1f} m, Pc={pc:.2e}, v_rel={v_rel_val:.2f} km/s.",
         },
         2: {
             "title": "Stage 2: Authenticate",
@@ -687,6 +718,7 @@ def execute_protocol_step(req: ProtocolStepRequest):
             "action": safe_abort_dec.explanation,
         }
 
+    resolved_miss = round(max(5200.0, miss_dist + 4850.0 + float(sat_a_props.get("delta_v_required", 0.45)) * 900.0), 1)
     return {
         "success": True,
         "stage": next_stage,
@@ -695,15 +727,15 @@ def execute_protocol_step(req: ProtocolStepRequest):
         "action": info["action"],
         "scenario_id": req.scenario_id,
         "telemetry": {
-            "miss_distance_m": miss_dist if next_stage < 6 else 5420.0,
+            "miss_distance_m": miss_dist if next_stage < 6 else resolved_miss,
             "collision_probability": pc if next_stage < 6 else 1.10e-09,
             "tca_seconds": max(0.0, tca_seconds - next_stage * 12.0),
             "cost_a": cost_a if not math.isinf(cost_a) else "INFINITY (CONSTRAINED)",
             "cost_b": cost_b if not math.isinf(cost_b) else "INFINITY (CONSTRAINED)",
             "cost_a_numeric": cost_a if not math.isinf(cost_a) else 999999.0,
             "cost_b_numeric": cost_b if not math.isinf(cost_b) else 999999.0,
-            "fairness_a": wa_info,
-            "fairness_b": wb_eval_info,
+            "fairness_a": _sanitize_json_safe(wa_info),
+            "fairness_b": _sanitize_json_safe(wb_eval_info),
             "nash_mover": assigned_mover_name,
             "nash_product": (
                 0.0
@@ -860,7 +892,7 @@ def solve_game_theory(req: GameTheoryRequest):
     if isinstance(np_val, (int, float)) and (math.isinf(np_val) or math.isnan(np_val)):
         np_val = 0.0
 
-    return {
+    return _sanitize_json_safe({
         "cost_a": cost_a if not math.isinf(cost_a) else "INFINITY (CONSTRAINED)",
         "cost_b": cost_b if not math.isinf(cost_b) else "INFINITY (CONSTRAINED)",
         "cost_a_numeric": cost_a if not math.isinf(cost_a) else 999999.0,
@@ -876,7 +908,7 @@ def solve_game_theory(req: GameTheoryRequest):
         "nash_product": np_val,
         "explanation": explanation,
         "evaluated_by": "Python S2SCANGIMEngine Phase-2 (Section 5.7.1 + 5.7.4 Formula)",
-    }
+    })
 
 
 # ----------------------------------------------------

@@ -51,7 +51,7 @@ This document maps **every research stream cited in Chapter 3 / IEEE Section III
 | Study / Method | What It Measures | Key Reported Finding | Exact Gap Closed by S2SCAN |
 |---|---|---|---|
 | **Carpenter & Markley (`[23]`)** | SPRT on tracked position residuals | Flags unannounced manoeuvres once enough position error accumulates | Detects *that* a burn occurred, not whether a negotiated fuel/priority claim is honest |
-| **Vallado & Seago; Hejduk (`[11, 12]`)** | Covariance realism | Identifies inflated positional uncertainty vs tracking residuals | Audits position uncertainty estimates, not fuel reserves or protocol abort |
+| **ValladCodeSprintIo & Seago; Hejduk (`[11, 12]`)** | Covariance realism | Identifies inflated positional uncertainty vs tracking residuals | Audits position uncertainty estimates, not fuel reserves or protocol abort |
 | **Roberts; Franzblau et al. (`[24, 25]`)** | ML & CuSum manoeuvre classifiers | Automatically detects & classifies manoeuvre occurrence | Identifies trajectory shifts, does not validate negotiation assertions |
 | **Bhargava (`[26]`)** | Adversarial anomaly detection | Detection drops when an adversary adapts to a known detector | Highlights limits of empirical detection—acknowledged explicitly via S2SCAN's $R(O)$ |
 | **Kamvar et al. — EigenTrust (`[22]`)** | P2P community reputation | Reduces malicious interactions if colluders remain a minority | Relies on peer consensus rather than physical observation checks |

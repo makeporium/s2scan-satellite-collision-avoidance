@@ -25,7 +25,16 @@ export class OrbitVisualizer {
     this.maneuverMagnitude = 1.0; // delta-v scaling multiplier
     this.maneuverDirection = 'radial'; // 'radial', 'intrack', 'crosstrack'
     this.isManualTime = false;
+    this.isPlaying = true;
     this.sgp4Trajectory = null;
+    this.resolvedMissMeters = null;
+    this.resolvedDeltaV = null;
+    this.previewCollision = false;
+    this._endHoldSec = 0;
+    this._lastFrameTs = 0;
+    this.onTimeUpdate = null;
+    this.onPlayStateChange = null;
+    this.onPreviewCollisionChange = null;
 
     this.resizeCanvas();
     window.addEventListener('resize', () => this.resizeCanvas());
@@ -34,17 +43,66 @@ export class OrbitVisualizer {
 
   setScenario(scenario) {
     this.scenario = scenario;
-    this.simTime = 0.1;
+    this.simTime = 0.12;
     this.maneuverExecuted = false;
-    this.whoManeuvers = 'satA';
+    this.previewCollision = false;
+    this._endHoldSec = 0;
+    this.resolvedMissMeters = null;
+    this.resolvedDeltaV = null;
+    this.isManualTime = false;
+    this.isPlaying = true;
+    this._lastFrameTs = 0;
+    if (this.onPlayStateChange) this.onPlayStateChange(true);
+    if (this.onPreviewCollisionChange) this.onPreviewCollisionChange(false);
+    const satA = scenario?.satA;
+    const satB = scenario?.satB;
+    if (satA?.isGEO || satA?.isCrewed || satA?.isDefunct || satA?.isFormation) {
+      this.whoManeuvers = 'satB';
+    } else if (satB?.isGEO || satB?.isCrewed || satB?.isDefunct) {
+      this.whoManeuvers = 'satA';
+    } else {
+      this.whoManeuvers = (satA?.fuelRemainingPct ?? 50) >= (satB?.fuelRemainingPct ?? 50) ? 'satA' : 'satB';
+    }
   }
 
   setSgp4Trajectory(traj) {
     this.sgp4Trajectory = traj;
   }
 
+  setResolvedTelemetry({ missMeters = null, deltaV = null } = {}) {
+    if (typeof missMeters === 'number' && Number.isFinite(missMeters)) {
+      this.resolvedMissMeters = missMeters;
+    }
+    if (typeof deltaV === 'number' && Number.isFinite(deltaV)) {
+      this.resolvedDeltaV = deltaV;
+    }
+  }
+
   setManeuverExecuted(status) {
     this.maneuverExecuted = status;
+  }
+
+  playManeuver() {
+    this.maneuverExecuted = true;
+    this.previewCollision = false;
+    this.simTime = 0.14;
+    this._endHoldSec = 0;
+    this.isManualTime = false;
+    this.isPlaying = true;
+    this._lastFrameTs = 0;
+    if (this.onPlayStateChange) this.onPlayStateChange(true);
+    if (this.onPreviewCollisionChange) this.onPreviewCollisionChange(false);
+  }
+
+  setPreviewCollision(flag) {
+    this.previewCollision = !!flag;
+    this.simTime = 0.08;
+    this._endHoldSec = 0;
+    this.isManualTime = false;
+    this.isPlaying = true;
+    this._lastFrameTs = 0;
+    if (this.onPlayStateChange) this.onPlayStateChange(true);
+    if (this.onPreviewCollisionChange) this.onPreviewCollisionChange(this.previewCollision);
   }
 
   setWhoManeuvers(who) {
@@ -62,10 +120,31 @@ export class OrbitVisualizer {
   setManualTime(t) {
     this.simTime = Math.max(0.02, Math.min(0.98, t));
     this.isManualTime = true;
+    this.isPlaying = false;
+    if (this.onPlayStateChange) this.onPlayStateChange(false);
+    if (this.onTimeUpdate) this.onTimeUpdate(this.simTime);
   }
 
   resumeAutoPlay() {
+    if (this.simTime >= 0.90) {
+      this.simTime = 0.06;
+    }
+    this._endHoldSec = 0;
     this.isManualTime = false;
+    this.isPlaying = true;
+    this._lastFrameTs = 0;
+    if (this.onPlayStateChange) this.onPlayStateChange(true);
+  }
+
+  togglePlayPause() {
+    if (this.isPlaying && !this.isManualTime) {
+      this.isManualTime = true;
+      this.isPlaying = false;
+      if (this.onPlayStateChange) this.onPlayStateChange(false);
+    } else {
+      this.resumeAutoPlay();
+    }
+    return this.isPlaying;
   }
 
   setZoom(z) {
@@ -97,19 +176,37 @@ export class OrbitVisualizer {
   resizeCanvas() {
     if (!this.canvas) return;
     const rect = this.canvas.getBoundingClientRect();
+    if (rect.width < 10 || rect.height < 10) return;
     const dpr = window.devicePixelRatio || 1;
     this.canvas.width = rect.width * dpr;
     this.canvas.height = rect.height * dpr;
-    this.ctx.scale(dpr, dpr);
+    this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     this.width = rect.width;
     this.height = rect.height;
   }
 
   animate() {
-    if (this.isRunning && !this.isManualTime) {
-      this.simTime += 0.003 * this.timeDirection;
-      if (this.simTime > 0.95) this.simTime = 0.95;
-      if (this.simTime < 0.05) this.simTime = 0.05;
+    const now = performance.now();
+    const dt = this._lastFrameTs ? Math.min(0.05, Math.max(0.004, (now - this._lastFrameTs) / 1000)) : 0.016;
+    this._lastFrameTs = now;
+
+    if (this.isRunning && !this.isManualTime && this.isPlaying) {
+      if (this.simTime < 0.95) {
+        // Frame-rate independent ~9.4s orbital pass (0.06 -> 0.95) across 60Hz/120Hz/144Hz displays
+        this.simTime += dt * 0.095 * this.timeDirection;
+        if (this.simTime >= 0.95) {
+          this.simTime = 0.95;
+          this._endHoldSec = 0;
+        }
+      } else {
+        // Hold briefly at TCA / Post-TCA outcome so viewer sees Impact or New Path clearly, then loop
+        this._endHoldSec = (this._endHoldSec || 0) + dt;
+        if (this._endHoldSec >= 1.6) {
+          this.simTime = 0.06;
+          this._endHoldSec = 0;
+        }
+      }
+      if (this.onTimeUpdate) this.onTimeUpdate(this.simTime);
     }
     this.draw();
     this.animationFrame = requestAnimationFrame(() => this.animate());
@@ -225,117 +322,181 @@ export class OrbitVisualizer {
     ctx.arc(cx, cy, earthRadius, 0, Math.PI * 2);
     ctx.stroke();
 
-    // Orbital Radii
-    const orbitRadiusA = earthRadius + 55;
-    const orbitRadiusB = earthRadius + 75;
+    // Orbital Radii & Analytical Converging Conjunction Geometry
+    const satA = this.scenario?.satA || { satelliteId: 'SAT_A', satClass: 'LEO_COMM' };
+    const satB = this.scenario?.satB || { satelliteId: 'SAT_B', satClass: 'LEO_COMM' };
+    const isGeoScenario = !!(satA.isGEO || satB.isGEO);
+    const orbitRadiusA = satA.isGEO ? (earthRadius + 92) : (earthRadius + 52);
 
-    // Orbit Path A (Cerulean Blue)
-    ctx.save();
-    ctx.translate(cx, cy);
-    ctx.rotate(-0.35);
-    ctx.strokeStyle = isNight ? 'rgba(56, 189, 248, 0.5)' : 'rgba(37, 99, 235, 0.45)';
-    ctx.lineWidth = 1.6;
-    ctx.setLineDash([5, 5]);
-    ctx.beginPath();
-    ctx.ellipse(0, 0, orbitRadiusA * 1.3, orbitRadiusA * 0.72, 0, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.restore();
+    const posOnEllipse = (rx, ry, rot, th) => ({
+      x: cx + Math.cos(rot) * rx * Math.cos(th) - Math.sin(rot) * ry * Math.sin(th),
+      y: cy + Math.sin(rot) * rx * Math.cos(th) + Math.cos(rot) * ry * Math.sin(th)
+    });
 
-    // Orbit Path B (Warm Amber / Orange)
-    ctx.save();
-    ctx.translate(cx, cy);
-    ctx.rotate(0.42);
-    ctx.strokeStyle = isNight ? 'rgba(251, 146, 60, 0.55)' : 'rgba(234, 88, 12, 0.45)';
-    ctx.lineWidth = 1.6;
-    ctx.setLineDash([5, 5]);
-    ctx.beginPath();
-    ctx.ellipse(0, 0, orbitRadiusB * 1.25, orbitRadiusB * 0.78, 0, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.restore();
+    const rxA = orbitRadiusA * (satA.isGEO ? 1.38 : 1.28);
+    const ryA = orbitRadiusA * (satA.isGEO ? 0.34 : 0.72);
+    const rotA = satA.isGEO ? 0.02 : -0.34;
+    const thetaA_tca = satA.isGEO ? 0.14 : 0.24;
 
-    // Calculate Satellite Positions based on simulation time
-    const tcaPointX = cx + orbitRadiusA * 0.95;
-    const tcaPointY = cy - 25;
+    const tcaPt = posOnEllipse(rxA, ryA, rotA, thetaA_tca);
+    const tcaPointX = tcaPt.x;
+    const tcaPointY = tcaPt.y;
+
+    // Solve Orbit B parameters centered on Earth so Orbit A & Orbit B intersect at the EXACT pixel (tcaPointX, tcaPointY)
+    const rotB = isGeoScenario ? 0.92 : 0.42;
+    const eccB = 0.62;
+    const dxT = tcaPointX - cx;
+    const dyT = tcaPointY - cy;
+    const lxT = dxT * Math.cos(rotB) + dyT * Math.sin(rotB);
+    const lyT = -dxT * Math.sin(rotB) + dyT * Math.cos(rotB);
+    const rxB = Math.hypot(lxT, lyT / eccB);
+    const ryB = rxB * eccB;
+    const thetaB_tca = Math.atan2(lyT / ryB, lxT / rxB);
+
+    const pTca = 0.78;
+    const pBurn = 0.36;
+    const speedA = satA.isGEO ? 0.55 : 0.92;
+    const speedB = isGeoScenario ? 1.05 : 0.98;
+    const posBaseA = p => posOnEllipse(rxA, ryA, rotA, thetaA_tca - (pTca - p) * speedA);
+    const posBaseB = p => posOnEllipse(rxB, ryB, rotB, thetaB_tca + (pTca - p) * speedB);
+
+    const getDivert = p => {
+      if (p <= pBurn) return { dx: 0, dy: 0 };
+      const norm = Math.min(1.0, (p - pBurn) / (0.95 - pBurn));
+      const span = Math.pow(norm, 1.2) * 44 * this.maneuverMagnitude;
+      if (this.maneuverDirection === 'intrack') return { dx: span * 1.25, dy: span * 0.28 };
+      if (this.maneuverDirection === 'crosstrack') return { dx: -span * 0.45, dy: -span * 1.35 };
+      return { dx: span * 0.78, dy: -span * 1.15 }; // radial-out default
+    };
 
     const progress = this.simTime;
-    let satAx = cx + Math.cos(-0.35 + (progress * 1.1) - 0.9) * orbitRadiusA * 1.25;
-    let satAy = cy + Math.sin(-0.35 + (progress * 1.1) - 0.9) * orbitRadiusA * 0.7;
+    const isAvoided = this.maneuverExecuted && this.whoManeuvers !== 'none' && !this.previewCollision;
+    const isNoProtocolCollision = !isAvoided;
 
-    let satBx = cx + Math.cos(0.42 - (progress * 1.05) + 0.8) * orbitRadiusB * 1.2;
-    let satBy = cy + Math.sin(0.42 - (progress * 1.05) + 0.8) * orbitRadiusB * 0.75;
+    // Original Baseline Orbits (bright warning dashed before protocol, faint red ghost reference after S2SCAN alters path)
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(rotA);
+    ctx.strokeStyle = isAvoided
+      ? 'rgba(220, 38, 38, 0.28)'
+      : (satA.isGEO ? 'rgba(217, 119, 6, 0.65)' : (isNight ? 'rgba(248, 113, 113, 0.55)' : 'rgba(220, 38, 38, 0.48)'));
+    ctx.lineWidth = satA.isGEO ? 2.0 : 1.6;
+    ctx.setLineDash([5, 5]);
+    ctx.beginPath();
+    ctx.ellipse(0, 0, rxA, ryA, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
 
-    // Apply Maneuver Offset based on whoManeuvers, magnitude, and direction
-    let isColliding = false;
-    const isAvoided = this.maneuverExecuted && this.whoManeuvers !== 'none';
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(rotB);
+    ctx.strokeStyle = isAvoided
+      ? 'rgba(234, 88, 12, 0.28)'
+      : (isNight ? 'rgba(251, 146, 60, 0.6)' : 'rgba(234, 88, 12, 0.52)');
+    ctx.lineWidth = 1.6;
+    ctx.setLineDash([5, 5]);
+    ctx.beginPath();
+    ctx.ellipse(0, 0, rxB, ryB, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+    ctx.setLineDash([]);
 
+    // Draw Solid Altered Safe Trajectory Curves + Burn Ignition Beacon when S2SCAN is active
     if (isAvoided) {
-      const divertFactor = Math.max(0, (progress - 0.35) * 45 * this.maneuverMagnitude);
-      let dx = 0;
-      let dy = 0;
+      const steps = 24;
+      const drawDivertedArc = (getPosFn, sign, color, burnLabelColor) => {
+        const burnPt = getPosFn(pBurn);
+        ctx.save();
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 2.8;
+        ctx.beginPath();
+        for (let i = 0; i <= steps; i++) {
+          const s = pBurn + (0.95 - pBurn) * (i / steps);
+          const bp = getPosFn(s);
+          const d = getDivert(s);
+          const px = bp.x + sign * d.dx;
+          const py = bp.y + sign * d.dy;
+          if (i === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.stroke();
 
-      if (this.maneuverDirection === 'radial') {
-        dx = divertFactor * 0.8;
-        dy = -divertFactor * 1.2;
-      } else if (this.maneuverDirection === 'intrack') {
-        dx = divertFactor * 1.4;
-        dy = divertFactor * 0.3;
-      } else { // crosstrack
-        dx = -divertFactor * 0.5;
-        dy = -divertFactor * 1.5;
-      }
+        // Ignition Beacon & BURN Δv marker on original path where diversion begins
+        ctx.fillStyle = burnLabelColor;
+        ctx.beginPath();
+        ctx.arc(burnPt.x, burnPt.y, 4.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.font = 'bold 8.5px JetBrains Mono, monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText('BURN Δv', burnPt.x, burnPt.y - 9);
+
+        // Separation tether between original TCA impact point and safe diverted TCA position
+        const safeAtTca = getPosFn(pTca);
+        const divAtTca = getDivert(pTca);
+        const sx = safeAtTca.x + sign * divAtTca.dx;
+        const sy = safeAtTca.y + sign * divAtTca.dy;
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1.3;
+        ctx.setLineDash([2, 3]);
+        ctx.beginPath();
+        ctx.moveTo(tcaPointX, tcaPointY);
+        ctx.lineTo(sx, sy);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.arc(sx, sy, 3.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      };
 
       if (this.whoManeuvers === 'satA' || this.whoManeuvers === 'both') {
-        satAx += dx;
-        satAy += dy;
-
-        ctx.strokeStyle = '#059669';
-        ctx.lineWidth = 2.5;
-        ctx.beginPath();
-        ctx.moveTo(satAx - dx, satAy - dy);
-        ctx.lineTo(satAx, satAy);
-        ctx.stroke();
-
-        ctx.fillStyle = '#10b981';
-        ctx.beginPath();
-        ctx.arc(satAx - dx * 0.1, satAy - dy * 0.1, 4.5, 0, Math.PI * 2);
-        ctx.fill();
+        drawDivertedArc(posBaseA, +1, '#059669', '#10b981');
       }
-
       if (this.whoManeuvers === 'satB' || this.whoManeuvers === 'both') {
-        satBx -= dx;
-        satBy -= dy;
-
-        ctx.strokeStyle = '#d97706';
-        ctx.lineWidth = 2.5;
-        ctx.beginPath();
-        ctx.moveTo(satBx + dx, satBy + dy);
-        ctx.lineTo(satBx, satBy);
-        ctx.stroke();
-
-        ctx.fillStyle = '#f59e0b';
-        ctx.beginPath();
-        ctx.arc(satBx + dx * 0.1, satBy + dy * 0.1, 4.5, 0, Math.PI * 2);
-        ctx.fill();
+        drawDivertedArc(posBaseB, -1, this.whoManeuvers === 'both' ? '#d97706' : '#059669', '#f59e0b');
       }
-    } else if (this.whoManeuvers === 'none' && progress >= 0.70) {
+    }
+
+    // Current Satellite Coordinates (clamp at exact impact point during collision shockwave!)
+    const pCur = (isNoProtocolCollision && progress >= pTca) ? pTca : progress;
+    const baseA = posBaseA(pCur);
+    const baseB = posBaseB(pCur);
+    let satAx = baseA.x;
+    let satAy = baseA.y;
+    let satBx = baseB.x;
+    let satBy = baseB.y;
+
+    let isColliding = false;
+    if (isAvoided) {
+      const d = getDivert(progress);
+      if (this.whoManeuvers === 'satA' || this.whoManeuvers === 'both') {
+        satAx += d.dx;
+        satAy += d.dy;
+      }
+      if (this.whoManeuvers === 'satB' || this.whoManeuvers === 'both') {
+        satBx -= d.dx;
+        satBy -= d.dy;
+      }
+    } else if (progress >= 0.72) {
       isColliding = true;
       const flash = Math.sin(Date.now() * 0.02) > 0;
 
       ctx.strokeStyle = flash ? '#dc2626' : 'rgba(220, 38, 38, 0.35)';
       ctx.lineWidth = 3;
       ctx.beginPath();
-      ctx.arc(tcaPointX, tcaPointY, 35 + (Date.now() % 500) * 0.08, 0, Math.PI * 2);
+      ctx.arc(tcaPointX, tcaPointY, 32 + (Date.now() % 500) * 0.08, 0, Math.PI * 2);
       ctx.stroke();
 
-      ctx.fillStyle = 'rgba(239, 68, 68, 0.22)';
+      ctx.fillStyle = 'rgba(239, 68, 68, 0.24)';
       ctx.beginPath();
-      ctx.arc(tcaPointX, tcaPointY, 25, 0, Math.PI * 2);
+      ctx.arc(tcaPointX, tcaPointY, 24, 0, Math.PI * 2);
       ctx.fill();
 
       ctx.fillStyle = '#dc2626';
-      ctx.font = 'bold 12px JetBrains Mono, monospace';
+      ctx.font = 'bold 11.5px JetBrains Mono, monospace';
       ctx.textAlign = 'center';
-      ctx.fillText('CRITICAL: ORBITAL COLLISION IMPACT DETECTED!', tcaPointX, tcaPointY - 45);
+      ctx.fillText('NO S2SCAN ACTIVE: ORBITAL COLLISION AT TCA!', tcaPointX, tcaPointY - 46);
     }
 
     // Draw Conjunction Covariance Uncertainty Ellipsoid at TCA
@@ -358,16 +519,43 @@ export class OrbitVisualizer {
       ctx.arc(0, 0, 3.5, 0, Math.PI * 2);
       ctx.fill();
 
-      // Clean white/dark pill badge placed cleanly in upper-left open sky next to TCA zone
+      // Clean white/dark pill badge placed clear of Sat A / Sat B callout boxes
       const realMiss = this.scenario?.missDistanceMeters || 142;
-      const label = isAvoided
-        ? `TCA EXPANDED (${(3.2 * this.maneuverMagnitude).toFixed(1)} km - SAFE)`
-        : `TCA THREAT ZONE (${realMiss} m)`;
+      let label = `TCA THREAT ZONE (${realMiss} m)`;
+      if (isAvoided) {
+        if (this.whoManeuvers === 'both') {
+          label = 'SAFE-ABORT MUTUAL EVASION';
+        } else {
+          const safeMissM = this.resolvedMissMeters || this.sgp4Trajectory?.post_burn_miss_m || (3200 * this.maneuverMagnitude);
+          label = `TCA EXPANDED (${(safeMissM / 1000).toFixed(1)} km - SAFE)`;
+        }
+      }
       ctx.font = 'bold 9.5px JetBrains Mono, monospace';
       const tw = ctx.measureText(label).width + 16;
-      const badgeCx = -74;
+      const distSqToCraft = (candX, candY) => {
+        const ax = tcaPointX + candX - satAx;
+        const ay = tcaPointY + candY - satAy;
+        const bx = tcaPointX + candX - satBx;
+        const by = tcaPointY + candY - satBy;
+        return Math.min(ax * ax + ay * ay, bx * bx + by * by);
+      };
+      const slots = [
+        { cx: 0, cy: 48 },
+        { cx: 0, cy: -58 },
+        { cx: -80, cy: 0 }
+      ];
+      let bestSlot = slots[0];
+      let bestScore = -1;
+      for (const s of slots) {
+        const scDist = distSqToCraft(s.cx, s.cy);
+        if (scDist > bestScore) {
+          bestScore = scDist;
+          bestSlot = s;
+        }
+      }
+      const badgeCx = bestSlot.cx;
+      const badgeY = bestSlot.cy;
       const badgeX = badgeCx - tw / 2;
-      const badgeY = -56;
       ctx.fillStyle = isNight ? 'rgba(15, 23, 42, 0.92)' : '#ffffff';
       ctx.strokeStyle = isAvoided ? '#059669' : '#dc2626';
       ctx.lineWidth = 1.2;
@@ -418,15 +606,34 @@ export class OrbitVisualizer {
       ctx.fill();
     }
 
-    // Draw Spacecraft Showcases
-    const satA = this.scenario?.satA || { satelliteId: 'SAT_A', satClass: 'LEO_COMM' };
-    const satB = this.scenario?.satB || { satelliteId: 'SAT_B', satClass: 'LEO_COMM' };
+    // Draw Spacecraft Showcases with callout collision avoidance near TCA
+    const inBurnPhase = this.simTime >= pBurn;
+    const isBurningA = isAvoided && inBurnPhase && (this.whoManeuvers === 'satA' || this.whoManeuvers === 'both');
+    const isBurningB = isAvoided && inBurnPhase && (this.whoManeuvers === 'satB' || this.whoManeuvers === 'both');
+    const dvA = (this.whoManeuvers === 'satA' && this.resolvedDeltaV)
+      ? this.resolvedDeltaV * this.maneuverMagnitude
+      : ((satA.deltaVRequired ?? 0.45) * this.maneuverMagnitude);
+    const dvB = (this.whoManeuvers === 'satB' && this.resolvedDeltaV)
+      ? this.resolvedDeltaV * this.maneuverMagnitude
+      : ((satB.deltaVRequired ?? 0.45) * this.maneuverMagnitude);
 
-    const isBurningA = isAvoided && (this.whoManeuvers === 'satA' || this.whoManeuvers === 'both');
-    const isBurningB = isAvoided && (this.whoManeuvers === 'satB' || this.whoManeuvers === 'both');
+    const cardW = 166;
+    const xA = (satAx + 20 + cardW > w - 12) ? (satAx - cardW - 22) : (satAx + 20);
+    const xB = (satBx + 20 + cardW > w - 12) ? (satBx - cardW - 22) : (satBx + 20);
+    let offsetYA = 0;
+    let offsetYB = 0;
+    if (Math.abs(xA - xB) < (cardW + 8) && Math.abs(satAy - satBy) < 56) {
+      if (satAy <= satBy) {
+        offsetYA = -14;
+        offsetYB = 16;
+      } else {
+        offsetYA = 16;
+        offsetYB = -14;
+      }
+    }
 
-    this.drawSpacecraftShowcase(ctx, satAx, satAy, isNight ? '#38bdf8' : '#2563eb', satA, isBurningA, isColliding, 0.32 * this.maneuverMagnitude, false);
-    this.drawSpacecraftShowcase(ctx, satBx, satBy, isNight ? '#fb923c' : '#ea580c', satB, isBurningB, isColliding, 0.35 * this.maneuverMagnitude, true);
+    this.drawSpacecraftShowcase(ctx, satAx, satAy, isNight ? '#38bdf8' : '#2563eb', satA, isBurningA, isColliding, dvA, false, w, offsetYA);
+    this.drawSpacecraftShowcase(ctx, satBx, satBy, isNight ? '#fb923c' : '#ea580c', satB, isBurningB, isColliding, dvB, true, w, offsetYB);
 
     // If 3-Way Cluster: Draw Satellite C (Defunct Debris)
     if (this.scenario?.is3Way && this.scenario?.satC) {
@@ -463,7 +670,7 @@ export class OrbitVisualizer {
     this.drawHUDOverlay(ctx, w, h, isAvoided, isColliding);
   }
 
-  drawSpacecraftShowcase(ctx, x, y, themeColor, sat, isBurning, isColliding, burnDv, isSatB) {
+  drawSpacecraftShowcase(ctx, x, y, themeColor, sat, isBurning, isColliding, burnDv, isSatB, canvasW = 800, cardYOffset = 0) {
     ctx.save();
     ctx.translate(x, y);
 
@@ -667,12 +874,12 @@ export class OrbitVisualizer {
       ctx.fill();
     }
 
-    // --- 3. TELEMETRY & SPEC CALLOUT CARD ---
+    // --- 3. TELEMETRY & SPEC CALLOUT CARD (flip left if close to right canvas edge) ---
     const isNight = document.body.classList.contains('night-theme');
     const cardW = 166;
     const cardH = 48;
-    const cardX = 20;
-    const cardY = -24;
+    const cardX = (x + 20 + cardW > canvasW - 12) ? (-cardW - 22) : 20;
+    const cardY = -24 + cardYOffset;
 
     ctx.fillStyle = isNight
       ? 'rgba(13, 25, 48, 0.94)'
@@ -751,22 +958,34 @@ export class OrbitVisualizer {
       24, 31
     );
 
-    const timeRemaining = Math.max(0, (tcaSec * (1 - this.simTime))).toFixed(1);
+    const timeRemaining = Math.max(0, (tcaSec * (1 - this.simTime / 0.78))).toFixed(1);
     ctx.fillStyle = isNight ? '#cbd5e1' : '#334155';
     ctx.font = '9.5px JetBrains Mono, monospace';
     ctx.fillText(`TCA Countdown: ${timeRemaining} s | Rel: ${relSpeed} km/s`, 24, 48);
     ctx.fillText(`Kinetic Energy: ${keGj} GJ (~${tntTons} Tons TNT)`, 24, 63);
 
-    let missDistText = `${missDistM} m (HAZARD - Pc: ${pcVal})`;
+    let missDistText = `${missDistM} m (NO S2SCAN -> COLLISION!)`;
     let missColor = isNight ? '#f87171' : '#dc2626';
     if (isColliding) {
-      missDistText = '0.0 m (IMPACT COLLISION!)';
+      missDistText = '0.0 m (IMPACT COLLISION — NO S2SCAN!)';
     } else if (isAvoided) {
+      const resolvedPost = this.resolvedMissMeters;
       const realPost = this.sgp4Trajectory?.post_burn_miss_m;
-      missDistText = realPost
-        ? `${realPost.toFixed(1)} m (SGP4+RK4 SAFE SEP)`
-        : `${(2450 * this.maneuverMagnitude).toFixed(0)} m (SAFE SEPARATION)`;
-      missColor = isNight ? '#4ade80' : '#047857';
+      if (this.whoManeuvers === 'both') {
+        missDistText = resolvedPost && resolvedPost > 500
+          ? `${resolvedPost.toFixed(1)} m (SAFE-ABORT MUTUAL)`
+          : 'SAFE-ABORT MUTUAL EVASION';
+        missColor = isNight ? '#fbbf24' : '#b45309';
+      } else if (resolvedPost && resolvedPost > 500) {
+        missDistText = `${resolvedPost.toFixed(1)} m (RESOLVED SAFE SEP)`;
+        missColor = isNight ? '#4ade80' : '#047857';
+      } else if (realPost) {
+        missDistText = `${realPost.toFixed(1)} m (SGP4+RK4 SAFE SEP)`;
+        missColor = isNight ? '#4ade80' : '#047857';
+      } else {
+        missDistText = `${(3200 * this.maneuverMagnitude).toFixed(0)} m (SAFE SEPARATION)`;
+        missColor = isNight ? '#4ade80' : '#047857';
+      }
     }
 
     ctx.fillStyle = missColor;
@@ -777,6 +996,51 @@ export class OrbitVisualizer {
     ctx.font = '8.5px JetBrains Mono, monospace';
     const propLabel = this.sgp4Trajectory ? 'SGP4+RK4 J2' : 'Python 3.12 GIM';
     ctx.fillText(`Zoom: ${this.zoom.toFixed(1)}x | Mode: ${this.maneuverDirection.toUpperCase()} | ${propLabel}`, 24, 96);
+
+    // Top-Right Scenario Outcome Pill
+    const satAName = sc.satA?.satelliteId || 'SAT A';
+    const satBName = sc.satB?.satelliteId || 'SAT B';
+    let pillText = 'NO S2SCAN • CONVERGING TO COLLISION';
+    let pillBorder = isNight ? '#f87171' : '#dc2626';
+    let pillBg = isNight ? 'rgba(69, 10, 10, 0.86)' : 'rgba(254, 242, 242, 0.96)';
+    let pillFg = isNight ? '#fca5a5' : '#b91c1c';
+
+    if (isColliding) {
+      pillText = 'NO S2SCAN • COLLISION IMPACT (0 m)';
+      pillBorder = '#dc2626';
+      pillBg = isNight ? 'rgba(69, 10, 10, 0.94)' : '#fef2f2';
+      pillFg = '#dc2626';
+    } else if (isAvoided) {
+      if (this.whoManeuvers === 'both') {
+        pillText = 'SAFE-ABORT • MUTUAL BURN (BOTH)';
+        pillBorder = '#d97706';
+        pillBg = isNight ? 'rgba(13, 25, 48, 0.92)' : '#fffbeb';
+        pillFg = isNight ? '#fbbf24' : '#b45309';
+      } else {
+        const moverLabel = this.whoManeuvers === 'satB' ? `${satBName} (SAT B)` : `${satAName} (SAT A)`;
+        pillText = this.simTime >= 0.72
+          ? `AVOIDED • ${moverLabel} PATH CHANGED`
+          : `BURNING • ${moverLabel} DODGES`;
+        pillBorder = '#059669';
+        pillBg = isNight ? 'rgba(6, 78, 59, 0.9)' : '#ecfdf5';
+        pillFg = isNight ? '#34d399' : '#047857';
+      }
+    }
+
+    ctx.font = 'bold 9px JetBrains Mono, monospace';
+    const pTw = ctx.measureText(pillText).width + 20;
+    const pX = w - pTw - 14;
+    ctx.fillStyle = pillBg;
+    ctx.strokeStyle = pillBorder;
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.roundRect(pX, 14, pTw, 24, 12);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = pillFg;
+    ctx.textAlign = 'center';
+    ctx.fillText(pillText, pX + pTw / 2, 29);
+
     ctx.restore();
 
     if (this.sgp4Trajectory?.frames?.length) {

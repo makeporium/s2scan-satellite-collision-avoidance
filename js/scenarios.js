@@ -223,6 +223,7 @@ export const SIMULATION_SCENARIOS = [
     missDistanceMeters: 130,
     pcValue: '2.40e-3',
     packetLossProb: 0.30,
+    forceDropAtStage: 3,
     satA: {
       satelliteId: 'SWARM-BEE-44',
       operatorId: 'Swarm Tech',
